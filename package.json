@@ -1,0 +1,18 @@
+{
+  "name": "freshly-cafe-online-order",
+  "version": "2.0.0",
+  "description": "Separate Customer Online Ordering App (:3000) and Admin Kitchen & Store App (:3001) for Freshly Cafe",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "start:customer": "node apps/customer/server.js",
+    "start:admin": "node apps/admin/server.js",
+    "test": "node --test tests/app.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0"
+  }
+}

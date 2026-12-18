@@ -1,0 +1,18 @@
+{
+  "name": "Freshly Cafe — Order Online",
+  "short_name": "Freshly Cafe",
+  "description": "Order Al Faham, Shawarma, Pizzas, Burgers, Falooda & Shakes from Freshly Cafe",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf6ef",
+  "theme_color": "#8a1f2e",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/images/simple/falooda.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

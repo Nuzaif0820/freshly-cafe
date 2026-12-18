@@ -1,0 +1,70 @@
+name: Build Publishable Apps (Android, iOS, Web)
+
+on:
+  workflow_dispatch:
+    inputs:
+      customer_api_url:
+        description: 'Public HTTPS URL for Customer API (e.g. https://order.freshlycafe.in)'
+        required: true
+        default: 'https://order.freshlycafe.in'
+      admin_api_url:
+        description: 'Public HTTPS URL for Admin API (e.g. https://admin.freshlycafe.in)'
+        required: true
+        default: 'https://admin.freshlycafe.in'
+
+jobs:
+  build-android-and-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: 'stable'
+      - name: Build Customer Android & Web
+        working-directory: mobile/freshly_customer
+        run: |
+          flutter pub get
+          flutter build apk --release --dart-define=API_BASE_URL=${{ inputs.customer_api_url }}
+          flutter build appbundle --release --dart-define=API_BASE_URL=${{ inputs.customer_api_url }}
+          flutter build web --release --dart-define=API_BASE_URL=${{ inputs.customer_api_url }}
+      - name: Build Admin Android & Web
+        working-directory: mobile/freshly_admin
+        run: |
+          flutter pub get
+          flutter build apk --release --dart-define=API_BASE_URL=${{ inputs.admin_api_url }}
+          flutter build appbundle --release --dart-define=API_BASE_URL=${{ inputs.admin_api_url }}
+          flutter build web --release --dart-define=API_BASE_URL=${{ inputs.admin_api_url }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-and-web-releases
+          path: |
+            mobile/freshly_customer/build/app/outputs/flutter-apk/app-release.apk
+            mobile/freshly_customer/build/app/outputs/bundle/release/app-release.aab
+            mobile/freshly_customer/build/web
+            mobile/freshly_admin/build/app/outputs/flutter-apk/app-release.apk
+            mobile/freshly_admin/build/app/outputs/bundle/release/app-release.aab
+            mobile/freshly_admin/build/web
+
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: 'stable'
+      - name: Build Customer & Admin iOS Archives (unsigned for Xcode/TestFlight signing)
+        run: |
+          cd mobile/freshly_customer
+          flutter pub get
+          flutter build ios --release --no-codesign --dart-define=API_BASE_URL=${{ inputs.customer_api_url }}
+          cd ../freshly_admin
+          flutter pub get
+          flutter build ios --release --no-codesign --dart-define=API_BASE_URL=${{ inputs.admin_api_url }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-app-bundles
+          path: |
+            mobile/freshly_customer/build/ios/iphoneos/Runner.app
+            mobile/freshly_admin/build/ios/iphoneos/Runner.app

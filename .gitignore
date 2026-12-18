@@ -1,0 +1,10 @@
+node_modules/
+data/
+dist/
+.env
+.env.*
+mobile/*/build/
+mobile/*/.dart_tool/
+mobile/*/android/.gradle/
+mobile/signing/*.jks
+mobile/*/android/key.properties

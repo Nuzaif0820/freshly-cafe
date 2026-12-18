@@ -1,0 +1,18 @@
+# Replace with your own domain OR use sslip.io for instant free HTTPS:
+# Example with VM IP 129.154.10.20:
+#   customer.129-154-10-20.sslip.io
+#   admin.129-154-10-20.sslip.io
+
+{$CUSTOMER_DOMAIN} {
+	encode gzip
+	reverse_proxy 127.0.0.1:3000 {
+		flush_interval -1
+	}
+}
+
+{$ADMIN_DOMAIN} {
+	encode gzip
+	reverse_proxy 127.0.0.1:3001 {
+		flush_interval -1
+	}
+}

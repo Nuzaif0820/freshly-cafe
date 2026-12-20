@@ -40,6 +40,7 @@ async function createHarness(mode = 'all', existingDb = null) {
 
     const urlObj = new URL(urlPath, 'http://localhost');
     await handleApi(req, res, urlObj);
+    await hub.flushPending();
 
     const rawBody = Buffer.concat(chunks).toString('utf8');
     const setCookieHeader = headers['Set-Cookie'];
@@ -247,9 +248,17 @@ test('Cross-app flow: Customer places order on Customer App, Admin processes it 
   assert.equal(patchStatus.status, 200);
   assert.equal(patchStatus.data.order.status, 'preparing');
 
-  // Verify domain_events persisted for cross-process SSE delivery
+  // Verify domain_events persisted for cross-process SSE and serverless polling delivery
   const eventsRow = await sharedDb.get('SELECT COUNT(*) AS cnt FROM domain_events');
   assert.ok(Number(eventsRow.cnt) >= 2);
+
+  const adminPoll = await adminApp.reqJson('/api/events?channel=admin&mode=poll&since=0', { cookie: adminCookie });
+  assert.equal(adminPoll.status, 200);
+  assert.ok(adminPoll.data.events.some((ev) => ev.event === 'order_created'));
+
+  const custPoll = await customerApp.reqJson('/api/events?channel=customer&mode=poll&since=0', { cookie: custCookie });
+  assert.equal(custPoll.status, 200);
+  assert.ok(custPoll.data.events.some((ev) => ev.event === 'order_updated'));
 
   // Admin sets custom imageUrl and Customer App immediately serves it
   const patchImg = await adminApp.reqJson(`/api/admin/menu/${royalFalooda.id}`, {

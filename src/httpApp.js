@@ -25,18 +25,23 @@ async function createStandaloneApp({
   sharedCssPath,
   sharedApiPath,
   dbPath,
-  enablePolling = true
+  enablePolling = true,
+  serverless = process.env.VERCEL === '1',
+  createServer = true
 }) {
-  const resolvedDbPath = dbPath || path.join(__dirname, '..', 'data', 'freshly_cafe.db');
+  const rootDir = fs.existsSync(path.join(__dirname, '..', 'public'))
+    ? path.join(__dirname, '..')
+    : process.cwd();
+  const resolvedDbPath = dbPath || path.join(rootDir, 'data', 'freshly_cafe.db');
   const db = await createDatabase(resolvedDbPath);
   const hub = new EventHub(db);
-  if (enablePolling) hub.startPolling(db.kind === 'turso' ? 2500 : 700);
-  const handleApi = createApiHandler(db, hub, { mode });
+  if (enablePolling && !serverless) hub.startPolling(db.kind === 'turso' ? 2500 : 700);
+  const handleApi = createApiHandler(db, hub, { mode, serverless });
 
-  const sharedImagesDir = path.join(__dirname, '..', 'public', 'images');
-  const sharedDownloadsDir = path.join(__dirname, '..', 'public', 'downloads');
+  const sharedImagesDir = path.join(rootDir, 'public', 'images');
+  const sharedDownloadsDir = path.join(rootDir, 'public', 'downloads');
 
-  const server = http.createServer(async (req, res) => {
+  const requestHandler = async (req, res) => {
     try {
       const origin = req.headers.origin;
       if (origin) {
@@ -55,11 +60,13 @@ async function createStandaloneApp({
 
       if (urlObj.pathname === '/healthz') {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        return res.end(JSON.stringify({ ok: true, db: db.kind }));
+        return res.end(JSON.stringify({ ok: true, db: db.kind, serverless: Boolean(serverless) }));
       }
 
       if (urlObj.pathname.startsWith('/api/')) {
-        return await handleApi(req, res, urlObj);
+        const result = await handleApi(req, res, urlObj);
+        await hub.flushPending();
+        return result;
       }
 
       let relPath = decodeURIComponent(urlObj.pathname);
@@ -132,13 +139,16 @@ async function createStandaloneApp({
         res.end(JSON.stringify({ error: 'Internal server error' }));
       }
     }
-  });
+  };
 
-  server.on('close', () => {
-    hub.stopPolling();
-  });
+  const server = createServer ? http.createServer(requestHandler) : null;
+  if (server) {
+    server.on('close', () => {
+      hub.stopPolling();
+    });
+  }
 
-  return { server, db, hub };
+  return { server, handler: requestHandler, db, hub };
 }
 
 module.exports = { createStandaloneApp };

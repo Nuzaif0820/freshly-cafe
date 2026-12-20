@@ -268,6 +268,7 @@ async function computeOrderPricing(db, { items, fulfillmentType, promoCode }, se
 
 function createApiHandler(db, hub, options = {}) {
   const mode = options.mode || 'all';
+  const serverless = Boolean(options.serverless);
   const allowCustomer = mode === 'all' || mode === 'customer';
   const allowAdmin = mode === 'all' || mode === 'admin';
 
@@ -354,12 +355,57 @@ function createApiHandler(db, hub, options = {}) {
       });
     }
 
-    // 2. Real-time Server-Sent Events (SSE)
+    // 2. Real-time Server-Sent Events (SSE) + Serverless Polling Feed
     if (method === 'GET' && pathname === '/api/events') {
       const channel = urlObj.searchParams.get('channel');
+      const pollMode = urlObj.searchParams.get('mode') === 'poll';
+      const sinceParam = urlObj.searchParams.get('since');
+
+      async function handlePollResponse(roleFilter, userId = null) {
+        if (sinceParam === null || sinceParam === '') {
+          const row = await db.get('SELECT COALESCE(MAX(id), 0) AS maxId FROM domain_events');
+          return sendJson(res, 200, { lastEventId: Number(row?.maxId || 0), events: [] });
+        }
+        const sinceId = Math.max(0, Number(sinceParam) || 0);
+        const rows = await db.all(
+          `SELECT id, target_role, target_user_id, event_name, payload_json
+           FROM domain_events
+           WHERE id > ?
+           ORDER BY id ASC
+           LIMIT 100`,
+          sinceId
+        );
+        let lastEventId = sinceId;
+        const events = [];
+        for (const r of rows) {
+          lastEventId = Number(r.id);
+          const matchesAdmin = roleFilter === 'admin' && r.target_role === 'admin';
+          const matchesCustomer =
+            roleFilter === 'customer' &&
+            (r.target_role === 'all-customers' ||
+              (r.target_role === 'customer' && Number(r.target_user_id) === Number(userId)));
+          if (!matchesAdmin && !matchesCustomer) continue;
+          try {
+            events.push({ id: lastEventId, event: r.event_name, payload: JSON.parse(r.payload_json) });
+          } catch {
+            events.push({ id: lastEventId, event: r.event_name, payload: null });
+          }
+        }
+        return sendJson(res, 200, { lastEventId, events });
+      }
+
       if (allowAdmin && channel === 'admin') {
         const admin = await getAuthenticatedUser(db, req, 'admin');
         if (!admin) return sendJson(res, 401, { error: 'Admin authentication required' });
+        if (pollMode) return handlePollResponse('admin');
+        if (serverless) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache'
+          });
+          res.end('event: use_polling\ndata: {}\n\n');
+          return;
+        }
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
@@ -386,6 +432,15 @@ function createApiHandler(db, hub, options = {}) {
       if (allowCustomer && channel === 'customer') {
         const customer = await getAuthenticatedUser(db, req, 'customer');
         if (!customer) return sendJson(res, 401, { error: 'Customer authentication required' });
+        if (pollMode) return handlePollResponse('customer', customer.id);
+        if (serverless) {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache'
+          });
+          res.end('event: use_polling\ndata: {}\n\n');
+          return;
+        }
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',

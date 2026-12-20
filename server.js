@@ -16,14 +16,21 @@ function getLanIps() {
 }
 
 function createCloudApp(options = {}) {
+  const fs = require('node:fs');
+  const rootDir = fs.existsSync(path.join(__dirname, 'apps')) ? __dirname : process.cwd();
+  const isVercel = process.env.VERCEL === '1';
+  const serverless = options.serverless ?? isVercel;
+
   return createStandaloneApp({
     mode: 'all',
-    publicDir: path.join(__dirname, 'apps', 'customer', 'public'),
-    adminPublicDir: path.join(__dirname, 'apps', 'admin', 'public'),
-    sharedCssPath: path.join(__dirname, 'public', 'styles.css'),
-    sharedApiPath: path.join(__dirname, 'public', 'js', 'api.js'),
+    publicDir: path.join(rootDir, 'apps', 'customer', 'public'),
+    adminPublicDir: path.join(rootDir, 'apps', 'admin', 'public'),
+    sharedCssPath: path.join(rootDir, 'public', 'styles.css'),
+    sharedApiPath: path.join(rootDir, 'public', 'js', 'api.js'),
     dbPath: options.dbPath,
-    enablePolling: options.enablePolling ?? false
+    enablePolling: options.enablePolling ?? !serverless,
+    serverless,
+    createServer: options.createServer ?? true
   });
 }
 

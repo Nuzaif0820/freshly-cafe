@@ -15,9 +15,57 @@ export async function apiRequest(path, options = {}) {
 }
 
 export function subscribeEvents(channel, handlers) {
+  let stopped = false;
+  let pollTimer = null;
+  let lastEventId = null;
+  let pollingStarted = false;
+  let sseErrorCount = 0;
+
   const es = new EventSource(`/api/events?channel=${encodeURIComponent(channel)}`);
+
+  async function pollOnce() {
+    if (stopped) return;
+    try {
+      const qs =
+        lastEventId === null
+          ? `channel=${encodeURIComponent(channel)}&mode=poll`
+          : `channel=${encodeURIComponent(channel)}&mode=poll&since=${encodeURIComponent(lastEventId)}`;
+      const data = await apiRequest(`/api/events?${qs}`);
+      if (typeof data.lastEventId === 'number') {
+        lastEventId = data.lastEventId;
+      }
+      if (Array.isArray(data.events)) {
+        for (const ev of data.events) {
+          const fn = handlers[ev.event];
+          if (fn) fn(ev.payload);
+        }
+      }
+    } catch {
+      // Retry cleanly on next interval
+    }
+    if (!stopped) {
+      pollTimer = setTimeout(pollOnce, 3500);
+    }
+  }
+
+  function switchToPolling() {
+    if (stopped || pollingStarted) return;
+    pollingStarted = true;
+    es.close();
+    pollOnce();
+  }
+
+  es.addEventListener('use_polling', switchToPolling);
+  es.onerror = () => {
+    sseErrorCount += 1;
+    if (sseErrorCount >= 2) {
+      switchToPolling();
+    }
+  };
+
   for (const [eventName, fn] of Object.entries(handlers)) {
     es.addEventListener(eventName, (ev) => {
+      sseErrorCount = 0;
       try {
         fn(JSON.parse(ev.data));
       } catch {
@@ -25,7 +73,12 @@ export function subscribeEvents(channel, handlers) {
       }
     });
   }
-  return () => es.close();
+
+  return () => {
+    stopped = true;
+    es.close();
+    if (pollTimer) clearTimeout(pollTimer);
+  };
 }
 
 export function formatINR(amount) {

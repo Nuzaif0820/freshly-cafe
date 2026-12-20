@@ -5,6 +5,7 @@ class EventHub {
     this.customerClients = new Map();
     this.lastEventId = 0;
     this.pollTimer = null;
+    this.pendingWrites = new Set();
   }
 
   async initCursor() {
@@ -64,17 +65,29 @@ class EventHub {
     };
   }
 
-  async _persist(targetRole, targetUserId, eventName, payload) {
-    if (!this.db) return;
-    await this.db.run(
-      `INSERT INTO domain_events (target_role, target_user_id, event_name, payload_json, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
-      targetRole,
-      targetUserId || null,
-      eventName,
-      JSON.stringify(payload),
-      new Date().toISOString()
-    );
+  _persist(targetRole, targetUserId, eventName, payload) {
+    if (!this.db) return Promise.resolve();
+    const p = this.db
+      .run(
+        `INSERT INTO domain_events (target_role, target_user_id, event_name, payload_json, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        targetRole,
+        targetUserId || null,
+        eventName,
+        JSON.stringify(payload),
+        new Date().toISOString()
+      )
+      .catch(() => {})
+      .finally(() => {
+        this.pendingWrites.delete(p);
+      });
+    this.pendingWrites.add(p);
+    return p;
+  }
+
+  async flushPending() {
+    if (this.pendingWrites.size === 0) return;
+    await Promise.allSettled([...this.pendingWrites]);
   }
 
   _writeToAdmins(eventName, payload) {

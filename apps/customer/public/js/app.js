@@ -16,6 +16,8 @@ import {
 } from './customer.js';
 
 const CART_STORAGE_KEY = 'freshly_cafe_cart_v1';
+const APP_SEEN_KEY = 'freshly_cafe_seen_version';
+const APP_DISMISSED_KEY = 'freshly_cafe_dismissed_version';
 
 function loadSavedCart() {
   try {
@@ -28,6 +30,9 @@ function loadSavedCart() {
 const state = {
   route: window.location.hash || '#/',
   settings: {},
+  appUpdate: null,
+  swUpdateReady: false,
+  hasUnseenUpdate: false,
   categories: [],
   menuItems: [],
   promos: [],
@@ -141,23 +146,75 @@ window.addEventListener('beforeinstallprompt', (e) => {
   deferredInstallPrompt = e;
 });
 
+function applyAppUpdate() {
+  if (state.appUpdate?.version) {
+    localStorage.setItem(APP_SEEN_KEY, state.appUpdate.version);
+    localStorage.removeItem(APP_DISMISSED_KEY);
+  }
+  state.hasUnseenUpdate = false;
+  state.swUpdateReady = false;
+  const reg = window.__fcSwReg;
+  if (reg?.waiting) {
+    reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+  }
+  window.location.reload();
+}
+
+function dismissAppUpdate() {
+  if (state.appUpdate?.version) {
+    localStorage.setItem(APP_DISMISSED_KEY, state.appUpdate.version);
+  }
+  state.hasUnseenUpdate = false;
+  state.swUpdateReady = false;
+  renderCurrentRoute();
+}
+
+function evaluateAppUpdate(update, { firstLoad = false } = {}) {
+  if (!update || !update.version) return;
+  state.appUpdate = update;
+  const seen = localStorage.getItem(APP_SEEN_KEY);
+  const dismissed = localStorage.getItem(APP_DISMISSED_KEY);
+  if (firstLoad && !seen) {
+    localStorage.setItem(APP_SEEN_KEY, update.version);
+    return;
+  }
+  if (seen !== update.version && dismissed !== update.version) {
+    state.hasUnseenUpdate = true;
+  }
+}
+
 function openGetAppModal() {
+  const upd = state.appUpdate;
   setModal(`
     <div class="modal">
       <div class="modal-header">
-        <h3>📲 Get Freshly Cafe App</h3>
+        <h3>📲 Freshly Cafe App & Updates</h3>
         <button class="icon-close" data-close-modal>✕</button>
       </div>
       <p style="font-size:13.5px;color:var(--muted);margin-top:0;">
         Install Freshly Cafe directly on your phone — no Google Play or App Store required!
       </p>
 
+      ${
+        upd
+          ? `<div class="panel" style="margin-bottom:12px;border-color:var(--red);background:var(--surface-alt);">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong>✨ What's New (v${escapeHtml(upd.version)})</strong>
+                <span class="app-update-tag">Latest</span>
+              </div>
+              <div style="font-weight:700;font-size:13.5px;margin-top:6px;">${escapeHtml(upd.title)}</div>
+              <p style="font-size:12.5px;color:var(--muted);margin:4px 0 10px;">${escapeHtml(upd.notes)}</p>
+              <button type="button" class="btn btn-primary" id="modal-refresh-app-btn" style="padding:6px 12px;font-size:12.5px;">↻ Refresh Web App to Latest</button>
+            </div>`
+          : ''
+      }
+
       <div class="panel" style="margin-bottom:12px;">
         <strong>🤖 Android Phone (Direct APK)</strong>
         <p style="font-size:12.5px;color:var(--muted);margin:6px 0 10px;">
           Download and install the signed Android app directly.
         </p>
-        <a href="/downloads/freshly-cafe-customer.apk" download="Freshly-Cafe.apk" class="btn btn-swiggy" style="display:inline-block;">
+        <a href="${escapeHtml(upd?.apkDownloadUrl || '/downloads/freshly-cafe-customer.apk')}" download="Freshly-Cafe.apk" class="btn btn-swiggy" style="display:inline-block;">
           ⬇ Download Android App (.apk)
         </a>
       </div>
@@ -177,6 +234,9 @@ function openGetAppModal() {
       }
     </div>
   `);
+
+  const refreshBtn = document.getElementById('modal-refresh-app-btn');
+  if (refreshBtn) refreshBtn.onclick = () => applyAppUpdate();
 
   const pwaBtn = document.getElementById('pwa-install-btn');
   if (pwaBtn && deferredInstallPrompt) {
@@ -212,7 +272,7 @@ function renderTopbar() {
         <a href="#/" class="nav-btn ${route === '#/' || route === '' ? 'active' : ''}">Menu</a>
         <a href="#/orders" class="nav-btn ${route === '#/orders' ? 'active' : ''}">My Orders</a>
         <a href="#/occasions" class="nav-btn ${route === '#/occasions' ? 'active' : ''}">Occasions & Reviews</a>
-        <button type="button" class="nav-btn" id="get-app-btn">📲 Get App</button>
+        <button type="button" class="nav-btn" id="get-app-btn">${state.hasUnseenUpdate ? '✨ Update Ready' : '📲 App & Updates'}</button>
 
         ${
           state.customer
@@ -319,6 +379,13 @@ function connectCustomerSse() {
     settings_updated: (settings) => {
       state.settings = settings;
       if (state.route === '#/' || state.route === '') renderCurrentRoute();
+    },
+    app_update_available: (update) => {
+      evaluateAppUpdate(update);
+      if (state.hasUnseenUpdate) {
+        toast(`✨ New update available: ${update.title}`);
+      }
+      renderCurrentRoute();
     }
   });
 }
@@ -370,17 +437,26 @@ const ctx = {
   renderTopbar,
   refreshMenu,
   afterCustomerAuth,
-  navigate
+  navigate,
+  applyAppUpdate,
+  dismissAppUpdate
 };
 
 async function init() {
   document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
+  window.addEventListener('fc-sw-update', () => {
+    state.swUpdateReady = true;
+    state.hasUnseenUpdate = true;
+    toast('✨ New Freshly Cafe improvement ready! Tap Update Now.');
+    renderCurrentRoute();
+  });
   try {
     const [boot, menu] = await Promise.all([
       apiRequest('/api/bootstrap'),
       apiRequest('/api/menu')
     ]);
     state.settings = boot.settings;
+    evaluateAppUpdate(boot.appUpdate, { firstLoad: true });
     state.promos = boot.promos;
     state.reviews = boot.reviews;
     state.customer = boot.customer;
@@ -390,6 +466,17 @@ async function init() {
     await refreshCustomerOrders();
     connectCustomerSse();
     window.addEventListener('hashchange', renderCurrentRoute);
+    setInterval(async () => {
+      try {
+        const ver = await apiRequest('/api/version');
+        if (ver?.version && ver.version !== state.appUpdate?.version) {
+          evaluateAppUpdate(ver);
+          renderCurrentRoute();
+        }
+      } catch {
+        // Ignore periodic version check errors
+      }
+    }, 180000);
     renderCurrentRoute();
   } catch (err) {
     document.getElementById('app').innerHTML = `

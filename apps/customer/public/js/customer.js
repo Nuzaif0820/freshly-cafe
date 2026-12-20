@@ -748,7 +748,28 @@ export function renderCustomerStorefront(state, ctx) {
   };
   const activeStepIdx = activeOrder ? trackerSteps.indexOf(activeOrder.status) : -1;
 
+  const upd = state.appUpdate;
+  const showUpdateBanner = state.hasUnseenUpdate || state.swUpdateReady;
+
   root.innerHTML = `
+    ${
+      showUpdateBanner
+        ? `<section class="app-update-banner" role="region" aria-label="App update suggestion">
+            <div>
+              <span class="app-update-tag">✨ App Improvement Ready</span>
+              <strong style="margin-left:8px;font-size:15px;">${escapeHtml(upd?.title || 'Freshly Cafe Updated')}</strong>
+              <div style="font-size:13px;color:var(--muted);margin-top:4px;">${escapeHtml(
+                upd?.notes || 'New improvements and bug fixes are ready for your app.'
+              )}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-primary" id="apply-app-update-btn">↻ Update Now</button>
+              <a href="${escapeHtml(upd?.apkDownloadUrl || '/downloads/freshly-cafe-customer.apk')}" download="Freshly-Cafe.apk" class="btn btn-secondary">📲 Android APK</a>
+              <button type="button" class="btn btn-secondary" id="dismiss-app-update-btn">Later</button>
+            </div>
+          </section>`
+        : ''
+    }
     ${
       activeOrder
         ? `<section class="swiggy-tracker-banner">
@@ -940,6 +961,12 @@ export function renderCustomerStorefront(state, ctx) {
   `;
 
   // Wire events
+  const applyUpdBtn = document.getElementById('apply-app-update-btn');
+  if (applyUpdBtn) applyUpdBtn.onclick = () => ctx.applyAppUpdate();
+
+  const dismissUpdBtn = document.getElementById('dismiss-app-update-btn');
+  if (dismissUpdBtn) dismissUpdBtn.onclick = () => ctx.dismissAppUpdate();
+
   const enableAlertsBtn = document.getElementById('enable-cust-alerts');
   if (enableAlertsBtn) {
     enableAlertsBtn.onclick = async () => {

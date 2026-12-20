@@ -10,11 +10,13 @@ void main() {
   runApp(const FreshlyAdminApp());
 }
 
-const _swiggyOrange = Color(0xFFFC8019);
-const _maroon = Color(0xFF8A1F2E);
-const _gold = Color(0xFFC9A24D);
-const _cream = Color(0xFFFAF6EF);
-const _espresso = Color(0xFF2B1D14);
+const _swiggyOrange = Color(0xFFD11D12);
+const _maroon = Color(0xFF9E160E);
+const _gold = Color(0xFFFAF3E4);
+const _cream = Color(0xFFFAF6EE);
+const _espresso = Color(0xFF7A100A);
+const String _localAppVersion = '2.1.0';
+const int _localBuildCode = 2;
 
 String defaultAdminServerUrl() {
   const envUrl = String.fromEnvironment('API_BASE_URL');
@@ -49,13 +51,13 @@ class FreshlyAdminApp extends StatelessWidget {
         scaffoldBackgroundColor: _cream,
         colorScheme: ColorScheme.fromSeed(
           seedColor: _swiggyOrange,
-          primary: _maroon,
-          secondary: _gold,
+          primary: _swiggyOrange,
+          secondary: _maroon,
           surface: Colors.white,
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: _espresso,
-          foregroundColor: Colors.white,
+          backgroundColor: _maroon,
+          foregroundColor: _gold,
           elevation: 0,
         ),
       ),
@@ -78,6 +80,7 @@ class _AdminShellState extends State<AdminShell> {
   String _token = '';
   Map<String, dynamic>? _admin;
   Map<String, dynamic> _settings = {};
+  Map<String, dynamic>? _appUpdate;
   List<dynamic> _orders = [];
   List<dynamic> _menu = [];
   Map<String, dynamic> _analytics = {};
@@ -221,6 +224,9 @@ class _AdminShellState extends State<AdminShell> {
         throw lastErr ?? Exception('Unable to reach Freshly Cafe Admin server');
       }
       _settings = Map<String, dynamic>.from(boot['settings'] ?? {});
+      _appUpdate = boot['appUpdate'] != null
+          ? Map<String, dynamic>.from(boot['appUpdate'] as Map)
+          : null;
       _admin = boot['admin'] as Map<String, dynamic>?;
       if (_admin != null) {
         final results = await Future.wait([
@@ -241,6 +247,42 @@ class _AdminShellState extends State<AdminShell> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  bool get _hasNewAppUpdate {
+    if (_appUpdate == null) return false;
+    final remoteVer = (_appUpdate!['version'] ?? '').toString();
+    final remoteBuild =
+        int.tryParse((_appUpdate!['androidVersionCode'] ?? '1').toString()) ?? 1;
+    return remoteBuild > _localBuildCode ||
+        (remoteVer.isNotEmpty && remoteVer != _localAppVersion);
+  }
+
+  Future<void> _openAppUpdateDialog() async {
+    final upd = _appUpdate;
+    final remoteVer = (upd?['version'] ?? _localAppVersion).toString();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(upd?['title']?.toString() ?? 'Freshly Cafe Partner'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Installed Partner App: v$_localAppVersion (Build $_localBuildCode)'),
+            Text('Latest Published: v$remoteVer (Build ${upd?['androidVersionCode'] ?? _localBuildCode})'),
+            const SizedBox(height: 10),
+            Text(
+              upd?['notes']?.toString() ?? 'Up to date.',
+              style: const TextStyle(color: Colors.black87, fontSize: 13.5),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
+      ),
+    );
   }
 
   void _toast(String msg, {bool error = false}) {
@@ -687,6 +729,19 @@ class _AdminShellState extends State<AdminShell> {
             await _loadAdminState();
           },
         ),
+        if (_appUpdate != null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.auto_awesome, color: _swiggyOrange),
+              title: Text(
+                  'Published App Version: v${_appUpdate!['version']} (Build ${_appUpdate!['androidVersionCode']})'),
+              subtitle: Text((_appUpdate!['notes'] ?? '').toString()),
+              trailing: TextButton(
+                onPressed: _openAppUpdateDialog,
+                child: const Text('Details'),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -695,8 +750,29 @@ class _AdminShellState extends State<AdminShell> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Freshly Partner'),
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: _gold,
+              backgroundImage: NetworkImage('$_baseUrl/images/logo.png'),
+              onBackgroundImageError: (_, __) {},
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text('Freshly Partner', overflow: TextOverflow.ellipsis),
+            ),
+          ],
+        ),
         actions: [
+          IconButton(
+            icon: Badge(
+              isLabelVisible: _hasNewAppUpdate,
+              child: const Icon(Icons.system_update_alt),
+            ),
+            tooltip: 'App Version',
+            onPressed: _openAppUpdateDialog,
+          ),
           if (_admin != null)
             IconButton(
               icon: Icon(

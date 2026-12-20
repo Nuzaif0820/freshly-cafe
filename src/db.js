@@ -464,7 +464,12 @@ async function seedInitialData(db) {
         gstPercent: '0',
         deliveryFee: '30',
         freeDeliveryAbove: '500',
-        basePrepMinutes: '15'
+        basePrepMinutes: '15',
+        appVersion: '2.1.0',
+        androidVersionCode: '2',
+        updateTitle: 'Freshly Cafe Brand Theme & Smart Updates',
+        updateNotes: 'Aligned app colors with our Freshly Cafe scarlet red & vanilla cream logo and added automatic update suggestions.',
+        apkDownloadUrl: '/downloads/freshly-cafe-customer.apk'
       };
       for (const [k, v] of Object.entries(defaults)) {
         await tx.run('INSERT INTO store_settings (key, value) VALUES (?, ?)', k, v);

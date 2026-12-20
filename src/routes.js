@@ -6,6 +6,39 @@ const {
   getAuthenticatedUser
 } = require('./auth');
 const { renderItemSvg } = require('./images');
+const pkg = require('../package.json');
+
+const APP_DEFAULTS = {
+  appVersion: pkg.version || '2.1.0',
+  androidVersionCode: '2',
+  updateTitle: 'Freshly Cafe Brand Theme & Smart Updates',
+  updateNotes:
+    'Aligned app colors with our Freshly Cafe scarlet red & vanilla cream logo and added automatic update suggestions.',
+  apkDownloadUrl: '/downloads/freshly-cafe-customer.apk'
+};
+
+function compareSemver(a, b) {
+  const pa = String(a || '0.0.0').split('.').map((n) => Number(n) || 0);
+  const pb = String(b || '0.0.0').split('.').map((n) => Number(n) || 0);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] || 0) > (pb[i] || 0)) return 1;
+    if ((pa[i] || 0) < (pb[i] || 0)) return -1;
+  }
+  return 0;
+}
+
+function buildAppUpdateInfo(settings) {
+  const storedVer = settings.appVersion || APP_DEFAULTS.appVersion;
+  const effectiveVersion =
+    compareSemver(APP_DEFAULTS.appVersion, storedVer) > 0 ? APP_DEFAULTS.appVersion : storedVer;
+  return {
+    version: effectiveVersion,
+    androidVersionCode: Math.max(Number(settings.androidVersionCode || 2), Number(APP_DEFAULTS.androidVersionCode)),
+    title: settings.updateTitle || APP_DEFAULTS.updateTitle,
+    notes: settings.updateNotes || APP_DEFAULTS.updateNotes,
+    apkDownloadUrl: settings.apkDownloadUrl || APP_DEFAULTS.apkDownloadUrl
+  };
+}
 
 const ALLOWED_FULFILLMENT = new Set(['dine-in', 'takeaway', 'drive-through', 'delivery']);
 const ALLOWED_PAYMENT = new Set(['upi', 'cash', 'card']);
@@ -56,7 +89,7 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
 
 async function getSettingsMap(db) {
   const rows = await db.all('SELECT key, value FROM store_settings');
-  const map = {};
+  const map = { ...APP_DEFAULTS };
   for (const r of rows) {
     map[r.key] = r.value;
   }
@@ -304,7 +337,12 @@ function createApiHandler(db, hub, options = {}) {
       return res.end(svg);
     }
 
-    // 1. Bootstrap & Menu
+    // 1. Bootstrap, Version & Menu
+    if (method === 'GET' && pathname === '/api/version') {
+      const settings = await getSettingsMap(db);
+      return sendJson(res, 200, { ok: true, ...buildAppUpdateInfo(settings) });
+    }
+
     if (allowCustomer && method === 'GET' && pathname === '/api/bootstrap') {
       const settings = await getSettingsMap(db);
       const categories = await db.all('SELECT id, slug, name, icon, sort_order FROM categories ORDER BY sort_order ASC');
@@ -318,6 +356,7 @@ function createApiHandler(db, hub, options = {}) {
 
       return sendJson(res, 200, {
         settings,
+        appUpdate: buildAppUpdateInfo(settings),
         categories,
         promos,
         reviews,
@@ -330,7 +369,12 @@ function createApiHandler(db, hub, options = {}) {
       const settings = await getSettingsMap(db);
       const categories = await db.all('SELECT id, slug, name, icon, sort_order FROM categories ORDER BY sort_order ASC');
       const admin = await getAuthenticatedUser(db, req, 'admin');
-      return sendJson(res, 200, { settings, categories, admin });
+      return sendJson(res, 200, {
+        settings,
+        appUpdate: buildAppUpdateInfo(settings),
+        categories,
+        admin
+      });
     }
 
     if (method === 'GET' && pathname === '/api/menu') {
@@ -1089,16 +1133,29 @@ function createApiHandler(db, hub, options = {}) {
           'gstPercent',
           'deliveryFee',
           'freeDeliveryAbove',
-          'basePrepMinutes'
+          'basePrepMinutes',
+          'appVersion',
+          'androidVersionCode',
+          'updateTitle',
+          'updateNotes',
+          'apkDownloadUrl'
         ];
+        let touchedUpdate = false;
         for (const k of allowedKeys) {
           if (body[k] !== undefined) {
             await db.run('INSERT OR REPLACE INTO store_settings (key, value) VALUES (?, ?)', k, String(body[k]));
+            if (['appVersion', 'androidVersionCode', 'updateTitle', 'updateNotes', 'apkDownloadUrl'].includes(k)) {
+              touchedUpdate = true;
+            }
           }
         }
         const settings = await getSettingsMap(db);
+        const appUpdate = buildAppUpdateInfo(settings);
         hub.emitToAllCustomers('settings_updated', settings);
-        return sendJson(res, 200, { settings });
+        if (touchedUpdate) {
+          hub.emitToAllCustomers('app_update_available', appUpdate);
+        }
+        return sendJson(res, 200, { settings, appUpdate });
       }
 
       if (method === 'GET' && pathname === '/api/admin/promos') {

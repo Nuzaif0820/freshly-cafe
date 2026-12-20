@@ -288,4 +288,26 @@ test('Cross-app flow: Customer places order on Customer App, Admin processes it 
     cookie: adminCookie
   });
   assert.equal(delAll.status, 200);
+
+  // App version endpoint & admin publishing an update broadcast
+  const verBefore = await customerApp.reqJson('/api/version');
+  assert.equal(verBefore.status, 200);
+  assert.equal(verBefore.data.version, '2.1.0');
+
+  const updRes = await adminApp.reqJson('/api/admin/settings', {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      appVersion: '2.2.0',
+      androidVersionCode: '3',
+      updateTitle: 'Faster Checkout',
+      updateNotes: 'Improved speed and new combos!'
+    }
+  });
+  assert.equal(updRes.status, 200);
+  assert.equal(updRes.data.appUpdate.version, '2.2.0');
+
+  const verAfter = await customerApp.reqJson('/api/version');
+  assert.equal(verAfter.data.version, '2.2.0');
+  assert.equal(verAfter.data.androidVersionCode, 3);
 });

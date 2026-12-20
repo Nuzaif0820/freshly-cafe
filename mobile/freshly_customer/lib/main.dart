@@ -10,11 +10,13 @@ void main() {
   runApp(const FreshlyCustomerApp());
 }
 
-const _swiggyOrange = Color(0xFFFC8019);
-const _maroon = Color(0xFF8A1F2E);
-const _gold = Color(0xFFC9A24D);
-const _cream = Color(0xFFFAF6EF);
-const _espresso = Color(0xFF2B1D14);
+const _swiggyOrange = Color(0xFFD11D12);
+const _maroon = Color(0xFF9E160E);
+const _gold = Color(0xFFFAF3E4);
+const _cream = Color(0xFFFAF6EE);
+const _espresso = Color(0xFF7A100A);
+const String _localAppVersion = '2.1.0';
+const int _localBuildCode = 2;
 
 String defaultCustomerServerUrl() {
   const envUrl = String.fromEnvironment('API_BASE_URL');
@@ -49,13 +51,13 @@ class FreshlyCustomerApp extends StatelessWidget {
         scaffoldBackgroundColor: _cream,
         colorScheme: ColorScheme.fromSeed(
           seedColor: _swiggyOrange,
-          primary: _maroon,
-          secondary: _gold,
+          primary: _swiggyOrange,
+          secondary: _maroon,
           surface: Colors.white,
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: _espresso,
-          foregroundColor: Colors.white,
+          backgroundColor: _maroon,
+          foregroundColor: _gold,
           elevation: 0,
         ),
       ),
@@ -111,6 +113,8 @@ class _CustomerShellState extends State<CustomerShell> {
   String _token = '';
   Map<String, dynamic>? _customer;
   Map<String, dynamic> _settings = {};
+  Map<String, dynamic>? _appUpdate;
+  String _dismissedUpdateVersion = '';
   List<dynamic> _categories = [];
   List<dynamic> _items = [];
   List<dynamic> _orders = [];
@@ -140,6 +144,7 @@ class _CustomerShellState extends State<CustomerShell> {
     final prefs = await SharedPreferences.getInstance();
     final savedUrl = prefs.getString('fc_customer_url');
     final savedToken = prefs.getString('fc_customer_token') ?? '';
+    _dismissedUpdateVersion = prefs.getString('fc_dismissed_update') ?? '';
     if (savedUrl != null && savedUrl.isNotEmpty) {
       _baseUrl = savedUrl;
     }
@@ -234,6 +239,9 @@ class _CustomerShellState extends State<CustomerShell> {
       }
       final menu = await _api('/api/menu');
       _settings = Map<String, dynamic>.from(boot['settings'] ?? {});
+      _appUpdate = boot['appUpdate'] != null
+          ? Map<String, dynamic>.from(boot['appUpdate'] as Map)
+          : null;
       _customer = boot['customer'] as Map<String, dynamic>?;
       _categories = List<dynamic>.from(menu['categories'] ?? []);
       _items = List<dynamic>.from(menu['items'] ?? []);
@@ -254,6 +262,118 @@ class _CustomerShellState extends State<CustomerShell> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  bool get _hasNewAppUpdate {
+    if (_appUpdate == null) return false;
+    final remoteVer = (_appUpdate!['version'] ?? '').toString();
+    final remoteBuild =
+        int.tryParse((_appUpdate!['androidVersionCode'] ?? '1').toString()) ?? 1;
+    final newer =
+        remoteBuild > _localBuildCode || (remoteVer.isNotEmpty && remoteVer != _localAppVersion);
+    return newer && remoteVer != _dismissedUpdateVersion;
+  }
+
+  Future<void> _dismissUpdateBanner() async {
+    final ver = (_appUpdate?['version'] ?? '').toString();
+    if (ver.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('fc_dismissed_update', ver);
+    if (mounted) setState(() => _dismissedUpdateVersion = ver);
+  }
+
+  Future<void> _openWhatsNewDialog() async {
+    final upd = _appUpdate;
+    final remoteVer = (upd?['version'] ?? _localAppVersion).toString();
+    final apkPath = (upd?['apkDownloadUrl'] ?? '/downloads/freshly-cafe-customer.apk').toString();
+    final fullApkUrl = apkPath.startsWith('http') ? apkPath : '$_baseUrl$apkPath';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.system_update, color: _swiggyOrange),
+            const SizedBox(width: 8),
+            Expanded(child: Text(upd?['title']?.toString() ?? 'Freshly Cafe App')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Installed: v$_localAppVersion (Build $_localBuildCode)'),
+            Text('Latest Available: v$remoteVer (Build ${upd?['androidVersionCode'] ?? _localBuildCode})'),
+            const SizedBox(height: 10),
+            Text(
+              upd?['notes']?.toString() ?? 'You are running Freshly Cafe!',
+              style: const TextStyle(color: Colors.black87, fontSize: 13.5),
+            ),
+            const SizedBox(height: 12),
+            SelectableText(
+              fullApkUrl,
+              style: const TextStyle(fontSize: 12, color: _maroon, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          FilledButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: fullApkUrl));
+              if (ctx.mounted) Navigator.pop(ctx);
+              _toast('APK link copied! Open it in Chrome to install update.');
+            },
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Copy APK Link'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUpdateBanner() {
+    if (!_hasNewAppUpdate || _appUpdate == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _gold,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _swiggyOrange, width: 1.6),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.auto_awesome, color: _swiggyOrange),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${_appUpdate!['title'] ?? 'App Update Available'} (v${_appUpdate!['version']})',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  (_appUpdate!['notes'] ?? 'Improvements are ready to download.').toString(),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Colors.black87),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: _openWhatsNewDialog,
+            child: const Text('Update'),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 18),
+            onPressed: _dismissUpdateBanner,
+          ),
+        ],
+      ),
+    );
   }
 
   void _toast(String msg, {bool error = false}) {
@@ -607,6 +727,7 @@ class _CustomerShellState extends State<CustomerShell> {
 
     return Column(
       children: [
+        _buildUpdateBanner(),
         _buildActiveTrackerBanner(),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
@@ -918,8 +1039,32 @@ class _CustomerShellState extends State<CustomerShell> {
     final totalCartItems = _cart.fold<int>(0, (s, l) => s + l.quantity);
     return Scaffold(
       appBar: AppBar(
-        title: Text((_settings['cafeName'] ?? 'Freshly Cafe').toString()),
+        title: Row(
+          children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: _gold,
+              backgroundImage: NetworkImage('$_baseUrl/images/logo.png'),
+              onBackgroundImageError: (_, __) {},
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                (_settings['cafeName'] ?? 'Freshly Cafe').toString(),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
         actions: [
+          IconButton(
+            icon: Badge(
+              isLabelVisible: _hasNewAppUpdate,
+              child: const Icon(Icons.system_update_alt),
+            ),
+            tooltip: 'App Version & Updates',
+            onPressed: _openWhatsNewDialog,
+          ),
           IconButton(
             icon: const Icon(Icons.dns_outlined),
             tooltip: 'Server URL',

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'freshly-cafe-admin-v2';
+const CACHE_NAME = 'freshly-cafe-admin-v3';
 const SHELL = ['./', '/styles.css', '/js/api.js', './js/app.js', './js/admin.js', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
@@ -7,8 +7,19 @@ self.addEventListener('install', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('fetch', (event) => {

@@ -464,7 +464,27 @@ export async function renderAdminPortal(state, ctx) {
                 <input type="number" name="freeDeliveryAbove" value="${escapeHtml(s.freeDeliveryAbove || '500')}" />
               </div>
             </div>
-            <button type="submit" class="btn btn-primary" style="width:100%;">Save Store Settings</button>
+            <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+            <h4 style="margin:0 0 8px;">✨ Suggest App Update to Customers</h4>
+            <div class="field-row">
+              <div class="field">
+                <label>App Version (Web & Mobile)</label>
+                <input type="text" name="appVersion" value="${escapeHtml(s.appVersion || '2.1.0')}" placeholder="2.1.1" />
+              </div>
+              <div class="field">
+                <label>Android Build #</label>
+                <input type="number" name="androidVersionCode" value="${escapeHtml(s.androidVersionCode || '2')}" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Update Headline</label>
+              <input type="text" name="updateTitle" value="${escapeHtml(s.updateTitle || '')}" placeholder="New Menu & Speed Improvements" />
+            </div>
+            <div class="field">
+              <label>What's New (Release Notes shown to users)</label>
+              <textarea name="updateNotes" rows="2" placeholder="Describe the improvement so customers tap Update Now...">${escapeHtml(s.updateNotes || '')}</textarea>
+            </div>
+            <button type="submit" class="btn btn-primary" style="width:100%;">Save Store Settings & Publish Update Info</button>
           </form>
         </section>
 
@@ -594,7 +614,7 @@ export async function renderAdminPortal(state, ctx) {
     </div>
 
     <section class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">New (Ringing)</div><div class="kpi-val" style="color:${pendingOrders.length ? '#ff5200' : 'var(--espresso)'};">${pendingOrders.length}</div></div>
+      <div class="kpi-card"><div class="kpi-label">New (Ringing)</div><div class="kpi-val" style="color:${pendingOrders.length ? 'var(--red)' : 'var(--espresso)'};">${pendingOrders.length}</div></div>
       <div class="kpi-card"><div class="kpi-label">Active Queue</div><div class="kpi-val">${a.summary.activeOrders}</div></div>
       <div class="kpi-card"><div class="kpi-label">Total Revenue</div><div class="kpi-val">${formatINR(a.summary.totalRevenue)}</div></div>
       <div class="kpi-card"><div class="kpi-label">Total Orders</div><div class="kpi-val">${a.summary.totalOrders}</div></div>
@@ -832,11 +852,15 @@ export async function renderAdminPortal(state, ctx) {
             gstPercent: f.gstPercent.value,
             basePrepMinutes: f.basePrepMinutes.value,
             deliveryFee: f.deliveryFee.value,
-            freeDeliveryAbove: f.freeDeliveryAbove.value
+            freeDeliveryAbove: f.freeDeliveryAbove.value,
+            appVersion: f.appVersion.value.trim(),
+            androidVersionCode: f.androidVersionCode.value,
+            updateTitle: f.updateTitle.value.trim(),
+            updateNotes: f.updateNotes.value.trim()
           })
         });
         state.settings = settings;
-        ctx.toast('Store settings saved!');
+        ctx.toast('Store settings & app update info published!');
       } catch (err) {
         ctx.toast(err.message, true);
       }

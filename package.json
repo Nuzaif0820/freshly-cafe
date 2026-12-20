@@ -1,6 +1,6 @@
 {
   "name": "freshly-cafe-online-order",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Separate Customer Online Ordering App (:3000) and Admin Kitchen & Store App (:3001) for Freshly Cafe",
   "main": "server.js",
   "scripts": {

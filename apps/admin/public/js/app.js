@@ -209,6 +209,9 @@ const ctx = {
 
 async function init() {
   document.addEventListener('pointerdown', () => unlockAudio(), { once: true });
+  window.addEventListener('fc-sw-update', () => {
+    toast('✨ New Admin Console version ready — refresh page to update.');
+  });
   try {
     const [boot, menu] = await Promise.all([
       apiRequest('/api/admin/bootstrap'),

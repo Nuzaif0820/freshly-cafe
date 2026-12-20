@@ -2,6 +2,7 @@ node_modules/
 data/
 dist/
 .vercel
+.vercel_public/
 .env
 .env.*
 mobile/*/build/

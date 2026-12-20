@@ -1,5 +1,5 @@
-const CACHE_NAME = 'freshly-cafe-admin-v1';
-const SHELL = ['/', '/styles.css', '/js/api.js', '/js/app.js', '/js/admin.js', '/manifest.webmanifest'];
+const CACHE_NAME = 'freshly-cafe-admin-v2';
+const SHELL = ['./', '/styles.css', '/js/api.js', './js/app.js', './js/admin.js', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

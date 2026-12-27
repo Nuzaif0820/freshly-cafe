@@ -15,8 +15,8 @@ const _maroon = Color(0xFF9E160E);
 const _gold = Color(0xFFFAF3E4);
 const _cream = Color(0xFFFAF6EE);
 const _espresso = Color(0xFF7A100A);
-const String _localAppVersion = '2.1.0';
-const int _localBuildCode = 2;
+const String _localAppVersion = '2.2.0';
+const int _localBuildCode = 3;
 
 String defaultAdminServerUrl() {
   const envUrl = String.fromEnvironment('API_BASE_URL');
@@ -82,10 +82,14 @@ class _AdminShellState extends State<AdminShell> {
   Map<String, dynamic> _settings = {};
   Map<String, dynamic>? _appUpdate;
   List<dynamic> _orders = [];
+  List<dynamic> _categories = [];
   List<dynamic> _menu = [];
   Map<String, dynamic> _analytics = {};
   bool _loading = true;
   bool _buzzerEnabled = true;
+  String _buzzerPreset = 'swiggy_bell';
+  String _stockSearch = '';
+  String _stockCategory = 'all';
   int _lastSeenOrderId = 0;
   String? _error;
   Timer? _pollTimer;
@@ -109,6 +113,7 @@ class _AdminShellState extends State<AdminShell> {
     final prefs = await SharedPreferences.getInstance();
     final savedUrl = prefs.getString('fc_admin_url');
     final savedToken = prefs.getString('fc_admin_token') ?? '';
+    _buzzerPreset = prefs.getString('fc_admin_buzzer_preset') ?? 'swiggy_bell';
     if (savedUrl != null && savedUrl.isNotEmpty) _baseUrl = savedUrl;
     _token = savedToken;
     await _loadAdminState();
@@ -158,10 +163,83 @@ class _AdminShellState extends State<AdminShell> {
     return data;
   }
 
-  void _ringBuzzer() {
-    if (!_buzzerEnabled) return;
+  Future<void> _ringBuzzer([String? overridePreset]) async {
+    if (!_buzzerEnabled && overridePreset == null) return;
+    final mode = overridePreset ?? _buzzerPreset;
+    if (mode == 'vibrate_only') {
+      HapticFeedback.heavyImpact();
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      HapticFeedback.heavyImpact();
+      return;
+    }
+    if (mode == 'double_urgent') {
+      HapticFeedback.heavyImpact();
+      SystemSound.play(SystemSoundType.alert);
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+      HapticFeedback.heavyImpact();
+      SystemSound.play(SystemSoundType.alert);
+      return;
+    }
+    if (mode == 'triple_ring') {
+      for (int i = 0; i < 3; i++) {
+        HapticFeedback.mediumImpact();
+        SystemSound.play(SystemSoundType.click);
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+      }
+      SystemSound.play(SystemSoundType.alert);
+      return;
+    }
     HapticFeedback.heavyImpact();
     SystemSound.play(SystemSoundType.alert);
+  }
+
+  Future<void> _openBuzzerSoundDialog() async {
+    String selected = _buzzerPreset;
+    const labels = {
+      'swiggy_bell': '🔔 Standard Ring + Alert',
+      'double_urgent': '🚨 Double Urgent Kitchen Ring',
+      'triple_ring': '🛎️ Triple Counter Ding',
+      'vibrate_only': '📳 Vibration Only (Silent Kitchen)',
+    };
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Kitchen Buzzer Sound'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: labels.entries.map((e) {
+              return RadioListTile<String>(
+                value: e.key,
+                groupValue: selected,
+                title: Text(e.value, style: const TextStyle(fontSize: 13.5)),
+                onChanged: (v) {
+                  if (v != null) setDlg(() => selected = v);
+                },
+              );
+            }).toList(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => _ringBuzzer(selected),
+              child: const Text('▶ Test'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString('fc_admin_buzzer_preset', selected);
+                if (mounted) setState(() => _buzzerPreset = selected);
+                if (ctx.mounted) Navigator.pop(ctx);
+                _ringBuzzer(selected);
+                _toast('Kitchen buzzer sound updated!');
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _pollAdminOrders() async {
@@ -235,6 +313,7 @@ class _AdminShellState extends State<AdminShell> {
           _api('/api/admin/analytics'),
         ]);
         _orders = List<dynamic>.from(results[0]['orders'] ?? []);
+        _categories = List<dynamic>.from(results[1]['categories'] ?? []);
         _menu = List<dynamic>.from(results[1]['items'] ?? []);
         _analytics = results[2];
         for (final raw in _orders) {
@@ -624,8 +703,16 @@ class _AdminShellState extends State<AdminShell> {
                                               .toString()
                                               .toUpperCase())),
                                       IconButton(
+                                        icon: const Icon(Icons.edit_outlined,
+                                            color: _espresso),
+                                        tooltip: 'Alter Order',
+                                        onPressed: () =>
+                                            _openAlterOrderSheet(o),
+                                      ),
+                                      IconButton(
                                         icon: const Icon(Icons.delete_outline,
                                             color: _maroon),
+                                        tooltip: 'Delete Order',
                                         onPressed: () =>
                                             _confirmDeleteOrder(o),
                                       ),
@@ -635,6 +722,14 @@ class _AdminShellState extends State<AdminShell> {
                               ),
                               Text(
                                   '${o['customerName']} (${o['customerPhone']}) • ₹${o['total']}'),
+                              const SizedBox(height: 6),
+                              ...List<dynamic>.from(o['items'] ?? []).map(
+                                (it) => Text(
+                                  '${it['quantity']}× ${it['itemName']}${(it['variantName'] ?? '').toString().isNotEmpty ? ' (${it['variantName']})' : ''}',
+                                  style: const TextStyle(
+                                      fontSize: 12.5, color: Colors.black87),
+                                ),
+                              ),
                               if (next != null) ...[
                                 const SizedBox(height: 8),
                                 FilledButton(
@@ -665,27 +760,355 @@ class _AdminShellState extends State<AdminShell> {
     );
   }
 
+  Future<void> _openAlterOrderSheet(Map<String, dynamic> o) async {
+    String status = o['status'].toString();
+    String mode = o['fulfillmentType'].toString();
+    final tableCtrl = TextEditingController(text: (o['tableNumber'] ?? '').toString());
+    final addrCtrl = TextEditingController(text: (o['deliveryAddress'] ?? '').toString());
+    final notesCtrl = TextEditingController(text: (o['notes'] ?? '').toString());
+    final etaCtrl = TextEditingController(text: (o['estimatedMinutes'] ?? 15).toString());
+    final items = List<Map<String, dynamic>>.from(
+      (o['items'] as List<dynamic>? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    int? selectedAddMenuId = _menu.isNotEmpty ? _menu.first['id'] as int : null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(ctx).viewInsets.bottom + 16),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('✏️ Alter ${o['orderNumber']}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: status,
+                  decoration: const InputDecoration(labelText: 'Order Status'),
+                  items: const ['pending', 'confirmed', 'preparing', 'ready', 'out-for-delivery', 'completed', 'cancelled']
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s.toUpperCase())))
+                      .toList(),
+                  onChanged: (v) => setSheet(() => status = v ?? status),
+                ),
+                DropdownButtonFormField<String>(
+                  value: mode,
+                  decoration: const InputDecoration(labelText: 'Fulfillment Type'),
+                  items: const ['takeaway', 'dine-in', 'drive-through', 'delivery']
+                      .map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase())))
+                      .toList(),
+                  onChanged: (v) => setSheet(() => mode = v ?? mode),
+                ),
+                if (mode == 'dine-in')
+                  TextField(controller: tableCtrl, decoration: const InputDecoration(labelText: 'Table Number')),
+                if (mode == 'delivery')
+                  TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Delivery Address')),
+                TextField(controller: etaCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Prep Time (mins)')),
+                TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'Order Notes')),
+                const SizedBox(height: 10),
+                const Text('Items', style: TextStyle(fontWeight: FontWeight.bold)),
+                ...items.asMap().entries.map((entry) {
+                  final idx = entry.key;
+                  final it = entry.value;
+                  final q = (it['quantity'] as num).toInt();
+                  return Row(
+                    children: [
+                      Expanded(child: Text('${it['itemName']} (${it['variantName'] ?? ''})')),
+                      IconButton(
+                        icon: const Icon(Icons.remove_circle_outline),
+                        onPressed: () {
+                          setSheet(() {
+                            if (q > 1) {
+                              it['quantity'] = q - 1;
+                            } else if (items.length > 1) {
+                              items.removeAt(idx);
+                            }
+                          });
+                        },
+                      ),
+                      Text('$q', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      IconButton(
+                        icon: const Icon(Icons.add_circle_outline),
+                        onPressed: () => setSheet(() => it['quantity'] = q + 1),
+                      ),
+                    ],
+                  );
+                }),
+                if (_menu.isNotEmpty) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButton<int>(
+                          isExpanded: true,
+                          value: selectedAddMenuId,
+                          items: _menu.map((m) => DropdownMenuItem<int>(value: m['id'] as int, child: Text('${m['name']} (₹${m['price']})', overflow: TextOverflow.ellipsis))).toList(),
+                          onChanged: (v) => setSheet(() => selectedAddMenuId = v),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          final m = _menu.firstWhere((x) => x['id'] == selectedAddMenuId);
+                          setSheet(() {
+                            items.add({
+                              'menuItemId': m['id'],
+                              'itemName': m['name'],
+                              'variantName': '',
+                              'addons': <dynamic>[],
+                              'quantity': 1,
+                            });
+                          });
+                        },
+                        child: const Text('+ Add'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () async {
+                      try {
+                        await _api('/api/admin/orders/${o['id']}', method: 'PATCH', body: {
+                          'status': status,
+                          'fulfillmentType': mode,
+                          'tableNumber': mode == 'dine-in' ? tableCtrl.text.trim() : '',
+                          'deliveryAddress': mode == 'delivery' ? addrCtrl.text.trim() : '',
+                          'notes': notesCtrl.text.trim(),
+                          'estimatedMinutes': int.tryParse(etaCtrl.text.trim()) ?? 15,
+                          'items': items.map((it) => {
+                            'menuItemId': it['menuItemId'],
+                            'quantity': it['quantity'],
+                            'variantName': it['variantName'] ?? '',
+                            'addons': (it['addons'] as List<dynamic>? ?? [])
+                                .map((a) => a is Map ? a['name'] : a.toString())
+                                .toList(),
+                          }).toList(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _toast('Order ${o['orderNumber']} altered!');
+                        await _loadAdminState();
+                      } catch (e) {
+                        _toast(e.toString().replaceFirst('Exception: ', ''), error: true);
+                      }
+                    },
+                    child: const Text('Save Order Changes'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMenuItemDialog([Map<String, dynamic>? existing]) async {
+    final isNew = existing == null;
+    int catId = existing != null
+        ? (existing['categoryId'] as int? ?? (_categories.isNotEmpty ? _categories.first['id'] as int : 1))
+        : (_categories.isNotEmpty ? _categories.first['id'] as int : 1);
+    final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? '');
+    final priceCtrl = TextEditingController(text: existing?['price']?.toString() ?? '90');
+    final descCtrl = TextEditingController(text: existing?['description']?.toString() ?? '');
+    bool isVeg = existing?['isVeg'] ?? true;
+    bool isPop = existing?['isPopular'] ?? false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(isNew ? 'Add New Item in Stock' : 'Edit Item'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_categories.isNotEmpty)
+                  DropdownButtonFormField<int>(
+                    value: catId,
+                    decoration: const InputDecoration(labelText: 'Category'),
+                    items: _categories
+                        .map((c) => DropdownMenuItem<int>(
+                              value: c['id'] as int,
+                              child: Text('${c['icon']} ${c['name']}'),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => catId = v);
+                    },
+                  ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Item Name')),
+                TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price (₹)')),
+                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Description')),
+                CheckboxListTile(
+                  value: isVeg,
+                  title: const Text('Vegetarian'),
+                  onChanged: (v) => setDlg(() => isVeg = v ?? true),
+                ),
+                CheckboxListTile(
+                  value: isPop,
+                  title: const Text('Mark Bestseller'),
+                  onChanged: (v) => setDlg(() => isPop = v ?? false),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                final payload = {
+                  'categoryId': catId,
+                  'name': nameCtrl.text.trim(),
+                  'price': double.tryParse(priceCtrl.text.trim()) ?? 0,
+                  'description': descCtrl.text.trim(),
+                  'isVeg': isVeg,
+                  'isPopular': isPop,
+                  'isAvailable': true,
+                };
+                try {
+                  if (isNew) {
+                    await _api('/api/admin/menu', method: 'POST', body: payload);
+                    _toast('Added ${payload['name']} in stock!');
+                  } else {
+                    await _api('/api/admin/menu/${existing['id']}', method: 'PATCH', body: payload);
+                    _toast('Updated ${payload['name']}!');
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  await _loadAdminState();
+                } catch (e) {
+                  _toast(e.toString().replaceFirst('Exception: ', ''), error: true);
+                }
+              },
+              child: Text(isNew ? 'Add Item' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStockTab() {
-    return ListView.builder(
-      padding: const EdgeInsets.all(12),
-      itemCount: _menu.length,
-      itemBuilder: (ctx, i) {
-        final m = _menu[i] as Map<String, dynamic>;
+    final q = _stockSearch.toLowerCase();
+    final filtered = _menu.where((m) {
+      if (_stockCategory != 'all' && m['categorySlug'] != _stockCategory) return false;
+      if (q.isNotEmpty && !'${m['name']} ${m['categoryName']} ${m['description'] ?? ''}'.toLowerCase().contains(q)) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    final listWidgets = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+        child: Row(
+          children: [
+            Expanded(
+              child: TextField(
+                decoration: InputDecoration(
+                  hintText: 'Search stock items or category...',
+                  prefixIcon: const Icon(Icons.search),
+                  filled: true,
+                  fillColor: Colors.white,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(28)),
+                ),
+                onChanged: (v) => setState(() => _stockSearch = v),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: () => _openMenuItemDialog(),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add'),
+            ),
+          ],
+        ),
+      ),
+      SizedBox(
+        height: 44,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                label: Text('All (${_menu.length})'),
+                selected: _stockCategory == 'all',
+                onSelected: (_) => setState(() => _stockCategory = 'all'),
+              ),
+            ),
+            ..._categories.map((c) => Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text('${c['icon']} ${c['name']}'),
+                    selected: _stockCategory == c['slug'],
+                    onSelected: (_) => setState(() => _stockCategory = c['slug'].toString()),
+                  ),
+                )),
+          ],
+        ),
+      ),
+    ];
+
+    for (final c in _categories) {
+      final slug = c['slug'].toString();
+      final catItems = filtered.where((m) => m['categorySlug'] == slug).toList();
+      if (catItems.isEmpty) continue;
+      final inStock = catItems.where((x) => x['isAvailable'] == true).length;
+      listWidgets.add(
+        Container(
+          margin: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDECE9),
+            borderRadius: BorderRadius.circular(10),
+            border: const Border(left: BorderSide(color: _swiggyOrange, width: 4)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('${c['icon']} ${c['name']}', style: const TextStyle(fontWeight: FontWeight.bold, color: _espresso)),
+              Text('$inStock/${catItems.length} in stock', style: const TextStyle(fontSize: 12, color: _maroon, fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      );
+      for (final raw in catItems) {
+        final m = raw as Map<String, dynamic>;
         final available = m['isAvailable'] == true;
-        return Card(
-          child: SwitchListTile(
-            title: Text(m['name'].toString()),
-            subtitle: Text('${m['categoryName']} • ₹${m['price']}'),
-            value: available,
-            onChanged: (val) async {
-              await _api('/api/admin/menu/${m['id']}',
-                  method: 'PATCH', body: {'isAvailable': val});
-              await _loadAdminState();
-            },
+        listWidgets.add(
+          Card(
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: ListTile(
+              title: Text(m['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('₹${m['price']} • ${available ? 'In Stock' : 'Sold Out'}'),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, color: _espresso),
+                    onPressed: () => _openMenuItemDialog(m),
+                  ),
+                  Switch(
+                    value: available,
+                    onChanged: (val) async {
+                      await _api('/api/admin/menu/${m['id']}', method: 'PATCH', body: {'isAvailable': val});
+                      await _loadAdminState();
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
         );
-      },
-    );
+      }
+    }
+
+    return ListView(children: listWidgets);
   }
 
   Widget _buildStoreTab() {
@@ -729,6 +1152,18 @@ class _AdminShellState extends State<AdminShell> {
             await _loadAdminState();
           },
         ),
+        if (_admin != null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.music_note, color: _swiggyOrange),
+              title: const Text('Kitchen Buzzer Sound'),
+              subtitle: Text('Active preset: $_buzzerPreset'),
+              trailing: TextButton(
+                onPressed: _openBuzzerSoundDialog,
+                child: const Text('Change'),
+              ),
+            ),
+          ),
         if (_appUpdate != null)
           Card(
             child: ListTile(
@@ -773,6 +1208,12 @@ class _AdminShellState extends State<AdminShell> {
             tooltip: 'App Version',
             onPressed: _openAppUpdateDialog,
           ),
+          if (_admin != null)
+            IconButton(
+              icon: const Icon(Icons.music_note),
+              tooltip: 'Buzzer Sound Preset',
+              onPressed: _openBuzzerSoundDialog,
+            ),
           if (_admin != null)
             IconButton(
               icon: Icon(

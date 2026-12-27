@@ -15,8 +15,8 @@ const _maroon = Color(0xFF9E160E);
 const _gold = Color(0xFFFAF3E4);
 const _cream = Color(0xFFFAF6EE);
 const _espresso = Color(0xFF7A100A);
-const String _localAppVersion = '2.1.0';
-const int _localBuildCode = 2;
+const String _localAppVersion = '2.2.0';
+const int _localBuildCode = 3;
 
 String defaultCustomerServerUrl() {
   const envUrl = String.fromEnvironment('API_BASE_URL');
@@ -124,6 +124,12 @@ class _CustomerShellState extends State<CustomerShell> {
   String _selectedCat = 'all';
   String _search = '';
   bool _vegOnly = false;
+  bool _bestsellersOnly = false;
+  String _fulfillmentMode = 'takeaway';
+  String _paymentMethod = 'upi';
+  final _tableCtrl = TextEditingController();
+  final _addrCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
   bool _loading = true;
   String? _error;
   Timer? _pollTimer;
@@ -246,6 +252,9 @@ class _CustomerShellState extends State<CustomerShell> {
       _categories = List<dynamic>.from(menu['categories'] ?? []);
       _items = List<dynamic>.from(menu['items'] ?? []);
       if (_customer != null) {
+        if (_addrCtrl.text.isEmpty && (_customer!['defaultAddress'] ?? '').toString().isNotEmpty) {
+          _addrCtrl.text = _customer!['defaultAddress'].toString();
+        }
         final ord = await _api('/api/orders/my');
         _orders = List<dynamic>.from(ord['orders'] ?? []);
         _knownStatuses.clear();
@@ -709,12 +718,266 @@ class _CustomerShellState extends State<CustomerShell> {
     );
   }
 
+  Widget _vegIndicator(bool isVeg) {
+    final c = isVeg ? const Color(0xFF1E874B) : _swiggyOrange;
+    return Container(
+      width: 15,
+      height: 15,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: c, width: 1.6),
+      ),
+      alignment: Alignment.center,
+      child: Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+      ),
+    );
+  }
+
+  Widget _buildHeroCard() {
+    final accepting = _settings['acceptingOrders'] != 'false';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [_espresso, _maroon, _swiggyOrange],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _gold.withOpacity(0.55), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: _maroon.withOpacity(0.28),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _gold.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: _gold.withOpacity(0.45)),
+                ),
+                child: const Text(
+                  '★ 4.5 Rated • Direct Kitchen',
+                  style: TextStyle(color: _gold, fontSize: 11, fontWeight: FontWeight.w800),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accepting ? const Color(0xFF1E874B) : Colors.black54,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  accepting ? '● OPEN NOW' : 'PAUSED',
+                  style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Freshly Cafe • Kandlur',
+            style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            'Al Faham • Shawarma • Pizza • Falooda • ${(_settings['regularHours'] ?? '12 PM – 11 PM')}',
+            style: TextStyle(color: _gold.withOpacity(0.92), fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: const [
+                ['takeaway', '🛍 Takeaway'],
+                ['dine-in', '🍽 Dine-In'],
+                ['drive-through', '🚗 Drive-Thru'],
+                ['delivery', '🛵 Delivery'],
+              ].map((pair) {
+                final active = _fulfillmentMode == pair[0];
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _fulfillmentMode = pair[0]),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: active ? _gold : Colors.white.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        pair[1],
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: active ? _espresso : Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDishCard(Map<String, dynamic> item) {
+    final imgUrl = '$_baseUrl${item['imageUrl']}';
+    final available = item['isAvailable'] == true;
+    final inCart = _cart
+        .where((c) => c.menuItemId == item['id'])
+        .fold<int>(0, (s, c) => s + c.quantity);
+    final variants = List<dynamic>.from(item['variants'] ?? []);
+    final priceText = variants.isNotEmpty
+        ? '₹${variants.first['price']}+'
+        : '₹${item['price']}';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFECD9D3)),
+        boxShadow: [
+          BoxShadow(
+            color: _espresso.withOpacity(0.06),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    _vegIndicator(item['isVeg'] == true),
+                    const SizedBox(width: 6),
+                    if (item['isPopular'] == true)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFDECE9),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text(
+                          '★ Bestseller',
+                          style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: _maroon),
+                        ),
+                      ),
+                    if (!available) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.black12,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Text('Sold Out', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  item['name'].toString(),
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: Color(0xFF2A1411)),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  priceText,
+                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900, color: _maroon),
+                ),
+                if ((item['description'] ?? '').toString().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    item['description'].toString(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF755852)),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Text(
+                  '⏱ ${item['prepMinutes'] ?? 12} mins',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.black45),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Column(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  width: 96,
+                  height: 88,
+                  color: _cream,
+                  child: Image.network(
+                    imgUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Icon(Icons.fastfood, color: _maroon, size: 32),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: 96,
+                height: 34,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    backgroundColor: available ? _swiggyOrange : Colors.grey.shade300,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: available ? () => _openItemSheet(item) : null,
+                  child: Text(
+                    inCart > 0 ? 'Added ($inCart) +' : 'ADD +',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                      color: available ? Colors.white : Colors.black45,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMenuTab() {
     final filtered = _items.where((it) {
       if (_selectedCat != 'all' && it['categorySlug'] != _selectedCat) {
         return false;
       }
       if (_vegOnly && it['isVeg'] != true) return false;
+      if (_bestsellersOnly && it['isPopular'] != true) return false;
       if (_search.isNotEmpty) {
         final q = _search.toLowerCase();
         final hay =
@@ -725,205 +988,459 @@ class _CustomerShellState extends State<CustomerShell> {
       return true;
     }).toList();
 
-    return Column(
-      children: [
-        _buildUpdateBanner(),
-        _buildActiveTrackerBanner(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-          child: Row(
-            children: [
-              Expanded(
+    final listWidgets = <Widget>[
+      _buildUpdateBanner(),
+      _buildActiveTrackerBanner(),
+      _buildHeroCard(),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: const Color(0xFFECD9D3)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _espresso.withOpacity(0.05),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
                 child: TextField(
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     hintText: 'Search Al Faham, Shawarma, Falooda...',
-                    prefixIcon: const Icon(Icons.search),
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                    prefixIcon: Icon(Icons.search, color: _maroon),
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
                   ),
                   onChanged: (v) => setState(() => _search = v),
                 ),
               ),
-              const SizedBox(width: 8),
-              FilterChip(
-                label: const Text('Veg'),
-                selected: _vegOnly,
-                onSelected: (v) => setState(() => _vegOnly = v),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(width: 8),
+            FilterChip(
+              label: const Text('Veg'),
+              selected: _vegOnly,
+              onSelected: (v) => setState(() => _vegOnly = v),
+            ),
+            const SizedBox(width: 6),
+            FilterChip(
+              label: const Text('★ Top'),
+              selected: _bestsellersOnly,
+              onSelected: (v) => setState(() => _bestsellersOnly = v),
+            ),
+          ],
         ),
-        SizedBox(
-          height: 44,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text('All (${_items.length})'),
-                  selected: _selectedCat == 'all',
-                  onSelected: (_) => setState(() => _selectedCat = 'all'),
+      ),
+      SizedBox(
+        height: 92,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          children: [
+            _buildCategoryStoryTile(
+              slug: 'all',
+              label: 'All (${_items.length})',
+              icon: '🍽️',
+              imgUrl: null,
+            ),
+            ..._categories.map((c) {
+              final slug = c['slug'].toString();
+              final match = _items.cast<Map<String, dynamic>>().where((m) => m['categorySlug'] == slug).toList();
+              return _buildCategoryStoryTile(
+                slug: slug,
+                label: c['name'].toString(),
+                icon: c['icon'].toString(),
+                imgUrl: match.isNotEmpty ? '$_baseUrl${match.first['imageUrl']}' : null,
+              );
+            }),
+          ],
+        ),
+      ),
+      const SizedBox(height: 6),
+    ];
+
+    if (filtered.isEmpty) {
+      listWidgets.add(
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 48),
+          child: Center(child: Text('No matching menu items', style: TextStyle(fontWeight: FontWeight.w600))),
+        ),
+      );
+    } else {
+      for (final c in _categories) {
+        final slug = c['slug'].toString();
+        final catItems = filtered.where((m) => m['categorySlug'] == slug).toList();
+        if (catItems.isEmpty) continue;
+        listWidgets.add(
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFDECE9),
+              borderRadius: BorderRadius.circular(12),
+              border: const Border(left: BorderSide(color: _swiggyOrange, width: 4)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${c['icon']} ${c['name']}',
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: _espresso),
                 ),
-              ),
-              ..._categories.map((c) => Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text('${c['icon']} ${c['name']}'),
-                      selected: _selectedCat == c['slug'],
-                      onSelected: (_) =>
-                          setState(() => _selectedCat = c['slug'].toString()),
-                    ),
-                  )),
-            ],
+                Text(
+                  '${catItems.length} dishes',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _maroon),
+                ),
+              ],
+            ),
+          ),
+        );
+        for (final it in catItems) {
+          listWidgets.add(_buildDishCard(it as Map<String, dynamic>));
+        }
+      }
+    }
+
+    final totalCount = _cart.fold<int>(0, (s, i) => s + i.quantity);
+    final totalAmt = _cart.fold<double>(0, (s, i) => s + i.unitPrice * i.quantity);
+
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _loadStore,
+          child: ListView(
+            padding: EdgeInsets.only(bottom: _cart.isNotEmpty ? 84 : 18),
+            children: listWidgets,
           ),
         ),
-        Expanded(
-          child: filtered.isEmpty
-              ? const Center(child: Text('No matching menu items'))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: filtered.length,
-                  itemBuilder: (ctx, idx) {
-                    final item = filtered[idx] as Map<String, dynamic>;
-                    final imgUrl = '$_baseUrl${item['imageUrl']}';
-                    final available = item['isAvailable'] == true;
-                    return Card(
-                      color: Colors.white,
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.all(10),
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            width: 68,
-                            height: 68,
-                            color: _cream,
-                            child: Image.network(
-                              imgUrl,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) =>
-                                  const Icon(Icons.fastfood, color: _maroon),
-                            ),
-                          ),
+        if (_cart.isNotEmpty)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 10,
+            child: Material(
+              color: _maroon,
+              borderRadius: BorderRadius.circular(16),
+              elevation: 6,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => setState(() => _tabIndex = 1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '$totalCount item(s) • ₹${totalAmt.toStringAsFixed(0)}',
+                        style: const TextStyle(color: _gold, fontWeight: FontWeight.w900, fontSize: 15),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: _gold,
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                        title: Row(
-                          children: [
-                            Icon(
-                              Icons.circle,
-                              size: 11,
-                              color: item['isVeg'] == true
-                                  ? Colors.green
-                                  : Colors.red,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                item['name'].toString(),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: Text(
-                          '₹${item['price']} • ${item['categoryName']}${available ? '' : ' • Sold Out'}',
-                        ),
-                        trailing: FilledButton(
-                          style: FilledButton.styleFrom(
-                              backgroundColor: _swiggyOrange),
-                          onPressed:
-                              available ? () => _openItemSheet(item) : null,
-                          child: const Text('ADD'),
+                        child: const Text(
+                          'View Cart →',
+                          style: TextStyle(color: _espresso, fontWeight: FontWeight.w900, fontSize: 12.5),
                         ),
                       ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
-        ),
+              ),
+            ),
+          ),
       ],
+    );
+  }
+
+  Widget _buildCategoryStoryTile({
+    required String slug,
+    required String label,
+    required String icon,
+    String? imgUrl,
+  }) {
+    final active = _selectedCat == slug;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedCat = slug),
+      child: Container(
+        width: 78,
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        decoration: BoxDecoration(
+          color: active ? const Color(0xFFFDECE9) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: active ? _swiggyOrange : const Color(0xFFECD9D3),
+            width: active ? 1.8 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _cream,
+                border: Border.all(color: active ? _swiggyOrange : const Color(0xFFECD9D3), width: 1.5),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: imgUrl != null
+                  ? Image.network(imgUrl, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Center(child: Text(icon)))
+                  : Center(child: Text(icon, style: const TextStyle(fontSize: 20))),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: active ? FontWeight.w900 : FontWeight.w700,
+                color: active ? _maroon : const Color(0xFF2A1411),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildCartTab() {
     if (_cart.isEmpty) {
-      return const Center(child: Text('Your cart is empty'));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.shopping_bag_outlined, size: 54, color: _maroon),
+              const SizedBox(height: 12),
+              const Text('Your cart is empty', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              const Text('Explore Al Faham, Shawarma, Pizzas & Falooda!', style: TextStyle(color: Colors.black54)),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: () => setState(() => _tabIndex = 0),
+                child: const Text('Browse Menu'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
-    final subtotal = _cart.fold<double>(
-        0, (sum, line) => sum + line.unitPrice * line.quantity);
-    String mode = 'takeaway';
-    String payment = 'upi';
-    final tableCtrl = TextEditingController();
-    final addrCtrl = TextEditingController(
-        text: (_customer?['defaultAddress'] ?? '').toString());
+    final subtotal = _cart.fold<double>(0, (sum, line) => sum + line.unitPrice * line.quantity);
+    final deliveryFeeSetting = double.tryParse((_settings['deliveryFee'] ?? '30').toString()) ?? 30;
+    final freeAboveSetting = double.tryParse((_settings['freeDeliveryAbove'] ?? '500').toString()) ?? 500;
+    final deliveryFee = _fulfillmentMode == 'delivery' && subtotal < freeAboveSetting ? deliveryFeeSetting : 0.0;
+    final grandTotal = subtotal + deliveryFee;
 
-    return StatefulBuilder(
-      builder: (ctx, setTabState) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          ..._cart.asMap().entries.map((entry) {
-            final i = entry.key;
-            final line = entry.value;
-            return Card(
-              child: ListTile(
-                title: Text(line.itemName),
-                subtitle: Text([
-                  if (line.variantName.isNotEmpty) line.variantName,
-                  ...line.addons,
-                  '₹${line.unitPrice.toStringAsFixed(0)} × ${line.quantity}',
-                ].join(' • ')),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => setState(() => _cart.removeAt(i)),
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFECD9D3)),
+          ),
+          child: Column(
+            children: _cart.asMap().entries.map((entry) {
+              final i = entry.key;
+              final line = entry.value;
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(line.itemName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                          if (line.variantName.isNotEmpty || line.addons.isNotEmpty)
+                            Text(
+                              [if (line.variantName.isNotEmpty) line.variantName, ...line.addons].join(' • '),
+                              style: const TextStyle(fontSize: 12, color: Colors.black54),
+                            ),
+                          Text(
+                            '₹${(line.unitPrice * line.quantity).toStringAsFixed(0)}',
+                            style: const TextStyle(fontWeight: FontWeight.w800, color: _maroon, fontSize: 13),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFDECE9),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: _swiggyOrange.withOpacity(0.4)),
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.remove, size: 17, color: _maroon),
+                            onPressed: () {
+                              setState(() {
+                                if (line.quantity > 1) {
+                                  line.quantity -= 1;
+                                } else {
+                                  _cart.removeAt(i);
+                                }
+                              });
+                            },
+                          ),
+                          Text('${line.quantity}', style: const TextStyle(fontWeight: FontWeight.w900)),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.add, size: 17, color: _maroon),
+                            onPressed: () => setState(() => line.quantity += 1),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFECD9D3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('How would you like your order?', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: const [
+                  ['takeaway', '🛍 Takeaway'],
+                  ['dine-in', '🍽 Dine-In'],
+                  ['drive-through', '🚗 Drive-Thru'],
+                  ['delivery', '🛵 Delivery'],
+                ].map((pair) {
+                  final active = _fulfillmentMode == pair[0];
+                  return ChoiceChip(
+                    label: Text(pair[1], style: TextStyle(fontWeight: FontWeight.w700, color: active ? Colors.white : Colors.black87)),
+                    selected: active,
+                    selectedColor: _swiggyOrange,
+                    onSelected: (_) => setState(() => _fulfillmentMode = pair[0]),
+                  );
+                }).toList(),
+              ),
+              if (_fulfillmentMode == 'dine-in') ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _tableCtrl,
+                  decoration: InputDecoration(
+                    hintText: 'Enter Table Number (e.g. T4)',
+                    filled: true,
+                    fillColor: _cream,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  ),
+                ),
+              ],
+              if (_fulfillmentMode == 'delivery') ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _addrCtrl,
+                  decoration: InputDecoration(
+                    hintText: 'Delivery Address (Kavradi / Kandlur)',
+                    filled: true,
+                    fillColor: _cream,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Text('Payment Method', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: const [
+                  ['upi', '📱 UPI'],
+                  ['cash', '💵 Cash at Counter'],
+                  ['card', '💳 Card'],
+                ].map((pair) {
+                  final active = _paymentMethod == pair[0];
+                  return ChoiceChip(
+                    label: Text(pair[1], style: TextStyle(fontWeight: FontWeight.w700, color: active ? Colors.white : Colors.black87)),
+                    selected: active,
+                    selectedColor: _maroon,
+                    onSelected: (_) => setState(() => _paymentMethod = pair[0]),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _notesCtrl,
+                decoration: InputDecoration(
+                  hintText: 'Cooking instructions or notes (optional)',
+                  filled: true,
+                  fillColor: _cream,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                 ),
               ),
-            );
-          }),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            value: mode,
-            decoration: const InputDecoration(labelText: 'Fulfillment Mode'),
-            items: const [
-              DropdownMenuItem(value: 'takeaway', child: Text('Takeaway')),
-              DropdownMenuItem(value: 'dine-in', child: Text('Dine-In')),
-              DropdownMenuItem(
-                  value: 'drive-through', child: Text('Drive-Through')),
-              DropdownMenuItem(value: 'delivery', child: Text('Home Delivery')),
             ],
-            onChanged: (v) => setTabState(() => mode = v ?? 'takeaway'),
           ),
-          if (mode == 'dine-in')
-            TextField(
-                controller: tableCtrl,
-                decoration: const InputDecoration(labelText: 'Table Number')),
-          if (mode == 'delivery')
-            TextField(
-                controller: addrCtrl,
-                decoration:
-                    const InputDecoration(labelText: 'Delivery Address')),
-          const SizedBox(height: 10),
-          DropdownButtonFormField<String>(
-            value: payment,
-            decoration: const InputDecoration(labelText: 'Payment Method'),
-            items: const [
-              DropdownMenuItem(value: 'upi', child: Text('UPI')),
-              DropdownMenuItem(
-                  value: 'cash', child: Text('Cash / Pay at Counter')),
-              DropdownMenuItem(value: 'card', child: Text('Card')),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFDECE9),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _swiggyOrange.withOpacity(0.4)),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [const Text('Item Subtotal'), Text('₹${subtotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700))],
+              ),
+              if (_fulfillmentMode == 'delivery') ...[
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [const Text('Delivery Fee'), Text(deliveryFee == 0 ? 'FREE' : '₹${deliveryFee.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700))],
+                ),
+              ],
+              const Divider(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('To Pay', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                  Text('₹${grandTotal.toStringAsFixed(0)}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: _maroon)),
+                ],
+              ),
             ],
-            onChanged: (v) => setTabState(() => payment = v ?? 'upi'),
           ),
-          const SizedBox(height: 16),
-          Text('Subtotal: ₹${subtotal.toStringAsFixed(0)}',
-              style:
-                  const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 12),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _swiggyOrange),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 50,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: _swiggyOrange,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
             onPressed: () async {
               if (_customer == null) {
                 await _openAuthSheet();
@@ -931,32 +1448,33 @@ class _CustomerShellState extends State<CustomerShell> {
               }
               try {
                 final res = await _api('/api/orders', method: 'POST', body: {
-                  'fulfillmentType': mode,
-                  'paymentMethod': payment,
-                  'tableNumber': tableCtrl.text.trim(),
-                  'deliveryAddress': addrCtrl.text.trim(),
+                  'fulfillmentType': _fulfillmentMode,
+                  'paymentMethod': _paymentMethod,
+                  'tableNumber': _tableCtrl.text.trim(),
+                  'deliveryAddress': _addrCtrl.text.trim(),
+                  'notes': _notesCtrl.text.trim(),
                   'items': _cart.map((e) => e.toApiJson()).toList(),
                 });
                 final order = res['order'] as Map<String, dynamic>;
                 setState(() {
                   _cart.clear();
+                  _notesCtrl.clear();
                   _orders.insert(0, order);
-                  _knownStatuses[order['id'] as int] =
-                      order['status'].toString();
+                  _knownStatuses[order['id'] as int] = order['status'].toString();
                   _tabIndex = 2;
                 });
                 _toast('Order ${order['orderNumber']} placed!');
               } catch (e) {
-                _toast(e.toString().replaceFirst('Exception: ', ''),
-                    error: true);
+                _toast(e.toString().replaceFirst('Exception: ', ''), error: true);
               }
             },
-            child: Text(_customer == null
-                ? 'Sign In & Place Order'
-                : 'Place Order'),
+            child: Text(
+              _customer == null ? 'Sign In & Place Order · ₹${grandTotal.toStringAsFixed(0)}' : 'Place Order · ₹${grandTotal.toStringAsFixed(0)} →',
+              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 

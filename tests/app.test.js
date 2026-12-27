@@ -273,6 +273,32 @@ test('Cross-app flow: Customer places order on Customer App, Admin processes it 
   const updatedFalooda = updatedMenu.data.items.find((i) => i.id === royalFalooda.id);
   assert.equal(updatedFalooda.imageUrl, 'https://example.com/royal-falooda.jpg');
 
+  // Admin can alter order items, fulfillment mode & notes
+  const alterRes = await adminApp.reqJson(`/api/admin/orders/${order.id}`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      fulfillmentType: 'dine-in',
+      tableNumber: 'T7',
+      notes: 'Extra crispy',
+      estimatedMinutes: 18,
+      items: [
+        {
+          menuItemId: bbqPizza.id,
+          variantName: 'Large',
+          addons: ['Add Extra Cheese'],
+          spiceLevel: 'Spicy',
+          quantity: 2
+        }
+      ]
+    }
+  });
+  assert.equal(alterRes.status, 200);
+  assert.equal(alterRes.data.order.fulfillmentType, 'dine-in');
+  assert.equal(alterRes.data.order.tableNumber, 'T7');
+  assert.equal(alterRes.data.order.items.length, 1);
+  assert.equal(alterRes.data.order.items[0].quantity, 2);
+
   // Admin can delete an order and clear order history
   const delSingle = await adminApp.reqJson(`/api/admin/orders/${order.id}`, {
     method: 'DELETE',
@@ -292,22 +318,42 @@ test('Cross-app flow: Customer places order on Customer App, Admin processes it 
   // App version endpoint & admin publishing an update broadcast
   const verBefore = await customerApp.reqJson('/api/version');
   assert.equal(verBefore.status, 200);
-  assert.equal(verBefore.data.version, '2.1.0');
+  assert.equal(verBefore.data.version, '2.2.0');
 
   const updRes = await adminApp.reqJson('/api/admin/settings', {
     method: 'PATCH',
     cookie: adminCookie,
     body: {
-      appVersion: '2.2.0',
-      androidVersionCode: '3',
+      appVersion: '2.3.0',
+      androidVersionCode: '4',
       updateTitle: 'Faster Checkout',
       updateNotes: 'Improved speed and new combos!'
     }
   });
   assert.equal(updRes.status, 200);
-  assert.equal(updRes.data.appUpdate.version, '2.2.0');
+  assert.equal(updRes.data.appUpdate.version, '2.3.0');
 
   const verAfter = await customerApp.reqJson('/api/version');
-  assert.equal(verAfter.data.version, '2.2.0');
-  assert.equal(verAfter.data.androidVersionCode, 3);
+  assert.equal(verAfter.data.version, '2.3.0');
+  assert.equal(verAfter.data.androidVersionCode, 4);
+
+  // Admin can create & delete occasion inquiries
+  const iqCreate = await customerApp.reqJson('/api/occasion-inquiries', {
+    method: 'POST',
+    cookie: custCookie,
+    body: {
+      contactName: 'Riya Naik',
+      contactPhone: '9988776655',
+      eventDate: '2026-12-30',
+      guestCount: 25,
+      occasionType: 'Birthday Party',
+      notes: 'Evening snacks'
+    }
+  });
+  assert.equal(iqCreate.status, 201);
+  const iqDel = await adminApp.reqJson(`/api/admin/inquiries/${iqCreate.data.inquiry.id}`, {
+    method: 'DELETE',
+    cookie: adminCookie
+  });
+  assert.equal(iqDel.status, 200);
 });

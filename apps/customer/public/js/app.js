@@ -138,6 +138,7 @@ function addToCart(line) {
   }
   saveCart();
   renderTopbar();
+  if (state.route === '#/' || state.route === '') renderCurrentRoute();
 }
 
 let deferredInstallPrompt = null;

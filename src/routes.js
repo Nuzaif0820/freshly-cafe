@@ -9,11 +9,11 @@ const { renderItemSvg } = require('./images');
 const pkg = require('../package.json');
 
 const APP_DEFAULTS = {
-  appVersion: pkg.version || '2.1.0',
-  androidVersionCode: '2',
-  updateTitle: 'Freshly Cafe Brand Theme & Smart Updates',
+  appVersion: pkg.version || '2.2.0',
+  androidVersionCode: '3',
+  updateTitle: 'Redesigned Storefront, Category Search & Order Controls',
   updateNotes:
-    'Aligned app colors with our Freshly Cafe scarlet red & vanilla cream logo and added automatic update suggestions.',
+    'Freshly Swiggy-style menu cards & checkout, categorized stock search + add items, customizable kitchen buzzer sounds, and full order alter/delete tools.',
   apkDownloadUrl: '/downloads/freshly-cafe-customer.apk'
 };
 
@@ -179,7 +179,8 @@ function roundMoney(n) {
   return Math.round(n * 100) / 100;
 }
 
-async function computeOrderPricing(db, { items, fulfillmentType, promoCode }, settings) {
+async function computeOrderPricing(db, { items, fulfillmentType, promoCode }, settings, opts = {}) {
+  const { allowSoldOut = false, toleratePromoDrop = false } = opts;
   if (!Array.isArray(items) || items.length === 0) {
     throw new Error('Cart is empty');
   }
@@ -201,7 +202,7 @@ async function computeOrderPricing(db, { items, fulfillmentType, promoCode }, se
     if (!dbItem) {
       throw new Error('Menu item not found');
     }
-    if (!dbItem.is_available) {
+    if (!dbItem.is_available && !allowSoldOut) {
       throw new Error(`${dbItem.name} is currently sold out`);
     }
 
@@ -256,16 +257,16 @@ async function computeOrderPricing(db, { items, fulfillmentType, promoCode }, se
   if (cleanCode) {
     const promo = await db.get('SELECT * FROM promo_codes WHERE code = ? AND is_active = 1', cleanCode);
     if (!promo) {
-      throw new Error(`Promo code "${cleanCode}" is invalid or expired`);
+      if (!toleratePromoDrop) throw new Error(`Promo code "${cleanCode}" is invalid or expired`);
+    } else if (subtotal < Number(promo.min_order)) {
+      if (!toleratePromoDrop) throw new Error(`Promo ${cleanCode} requires a minimum order of ₹${promo.min_order}`);
+    } else {
+      discountAmount =
+        promo.discount_type === 'percent'
+          ? roundMoney((subtotal * Number(promo.discount_value)) / 100)
+          : Math.min(subtotal, Number(promo.discount_value));
+      appliedPromo = promo.code;
     }
-    if (subtotal < Number(promo.min_order)) {
-      throw new Error(`Promo ${cleanCode} requires a minimum order of ₹${promo.min_order}`);
-    }
-    discountAmount =
-      promo.discount_type === 'percent'
-        ? roundMoney((subtotal * Number(promo.discount_value)) / 100)
-        : Math.min(subtotal, Number(promo.discount_value));
-    appliedPromo = promo.code;
   }
 
   const taxableBase = Math.max(0, roundMoney(subtotal - discountAmount));
@@ -937,6 +938,178 @@ function createApiHandler(db, hub, options = {}) {
         return sendJson(res, 200, { order: updated });
       }
 
+      const alterOrderMatch = pathname.match(/^\/api\/admin\/orders\/(\d+)$/);
+      if (method === 'PATCH' && alterOrderMatch) {
+        const orderId = Number(alterOrderMatch[1]);
+        const existing = await db.get('SELECT * FROM orders WHERE id = ?', orderId);
+        if (!existing) return sendJson(res, 404, { error: 'Order not found' });
+
+        const body = await readJsonBody(req);
+        const fulfillmentType =
+          body.fulfillmentType !== undefined ? String(body.fulfillmentType) : existing.fulfillment_type;
+        if (!ALLOWED_FULFILLMENT.has(fulfillmentType)) {
+          return sendJson(res, 400, { error: 'Invalid fulfillment type' });
+        }
+
+        const status = body.status !== undefined ? String(body.status) : existing.status;
+        if (!ALLOWED_STATUSES.has(status)) {
+          return sendJson(res, 400, { error: 'Invalid order status' });
+        }
+
+        const paymentMethod =
+          body.paymentMethod !== undefined ? String(body.paymentMethod) : existing.payment_method;
+        if (!ALLOWED_PAYMENT.has(paymentMethod)) {
+          return sendJson(res, 400, { error: 'Invalid payment method' });
+        }
+
+        const paymentStatus =
+          body.paymentStatus !== undefined
+            ? String(body.paymentStatus)
+            : status === 'completed'
+              ? 'paid'
+              : existing.payment_status;
+        const customerName =
+          body.customerName !== undefined ? String(body.customerName).trim() : existing.customer_name;
+        const customerPhone =
+          body.customerPhone !== undefined ? String(body.customerPhone).trim() : existing.customer_phone;
+        const tableNumber =
+          body.tableNumber !== undefined ? String(body.tableNumber).trim() : existing.table_number;
+        const vehicleInfo =
+          body.vehicleInfo !== undefined ? String(body.vehicleInfo).trim() : existing.vehicle_info;
+        const deliveryAddress =
+          body.deliveryAddress !== undefined ? String(body.deliveryAddress).trim() : existing.delivery_address;
+        const notes = body.notes !== undefined ? String(body.notes).trim() : existing.notes;
+        const estimatedMinutes =
+          body.estimatedMinutes !== undefined
+            ? Math.max(1, Math.min(180, Number(body.estimatedMinutes) || existing.estimated_minutes))
+            : existing.estimated_minutes;
+
+        const now = new Date().toISOString();
+        let nextTotals = null;
+
+        if (body.items !== undefined) {
+          if (!Array.isArray(body.items) || body.items.length === 0) {
+            return sendJson(res, 400, {
+              error: 'Order must keep at least 1 item (use Delete or Cancel to remove an order).'
+            });
+          }
+          const settings = await getSettingsMap(db);
+          const promoCode = body.promoCode !== undefined ? String(body.promoCode) : existing.promo_code;
+          try {
+            nextTotals = await computeOrderPricing(
+              db,
+              { items: body.items, fulfillmentType, promoCode },
+              settings,
+              { allowSoldOut: true, toleratePromoDrop: true }
+            );
+          } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+          }
+        } else if (fulfillmentType !== existing.fulfillment_type) {
+          const currentItems = await db.all('SELECT * FROM order_items WHERE order_id = ?', orderId);
+          const settings = await getSettingsMap(db);
+          const mappedItems = currentItems.map((it) => ({
+            menuItemId: it.menu_item_id,
+            quantity: Number(it.quantity),
+            variantName: it.variant_name,
+            addons: JSON.parse(it.addons_json || '[]').map((a) => a.name),
+            spiceLevel: it.spice_level,
+            sweetnessLevel: it.sweetness_level,
+            specialInstructions: it.special_instructions
+          }));
+          try {
+            nextTotals = await computeOrderPricing(
+              db,
+              { items: mappedItems, fulfillmentType, promoCode: existing.promo_code },
+              settings,
+              { allowSoldOut: true, toleratePromoDrop: true }
+            );
+          } catch (err) {
+            return sendJson(res, 400, { error: err.message });
+          }
+        }
+
+        await db.transaction(async (tx) => {
+          if (nextTotals) {
+            await tx.run(
+              `UPDATE orders
+               SET status = ?, fulfillment_type = ?, customer_name = ?, customer_phone = ?,
+                   table_number = ?, vehicle_info = ?, delivery_address = ?, notes = ?,
+                   payment_method = ?, payment_status = ?, estimated_minutes = ?,
+                   promo_code = ?, subtotal = ?, discount_amount = ?, tax_amount = ?,
+                   delivery_fee = ?, total = ?, updated_at = ?
+               WHERE id = ?`,
+              status,
+              fulfillmentType,
+              customerName || existing.customer_name,
+              customerPhone || existing.customer_phone,
+              tableNumber,
+              vehicleInfo,
+              deliveryAddress,
+              notes,
+              paymentMethod,
+              paymentStatus,
+              estimatedMinutes,
+              nextTotals.promoCode,
+              nextTotals.subtotal,
+              nextTotals.discountAmount,
+              nextTotals.taxAmount,
+              nextTotals.deliveryFee,
+              nextTotals.total,
+              now,
+              orderId
+            );
+
+            await tx.run('DELETE FROM order_items WHERE order_id = ?', orderId);
+            for (const it of nextTotals.resolvedItems) {
+              await tx.run(
+                `INSERT INTO order_items (
+                  order_id, menu_item_id, item_name, variant_name, addons_json,
+                  spice_level, sweetness_level, special_instructions, unit_price, quantity, line_total
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                orderId,
+                it.menuItemId,
+                it.itemName,
+                it.variantName,
+                JSON.stringify(it.addons),
+                it.spiceLevel,
+                it.sweetnessLevel,
+                it.specialInstructions,
+                it.unitPrice,
+                it.quantity,
+                it.lineTotal
+              );
+            }
+          } else {
+            await tx.run(
+              `UPDATE orders
+               SET status = ?, fulfillment_type = ?, customer_name = ?, customer_phone = ?,
+                   table_number = ?, vehicle_info = ?, delivery_address = ?, notes = ?,
+                   payment_method = ?, payment_status = ?, estimated_minutes = ?, updated_at = ?
+               WHERE id = ?`,
+              status,
+              fulfillmentType,
+              customerName || existing.customer_name,
+              customerPhone || existing.customer_phone,
+              tableNumber,
+              vehicleInfo,
+              deliveryAddress,
+              notes,
+              paymentMethod,
+              paymentStatus,
+              estimatedMinutes,
+              now,
+              orderId
+            );
+          }
+        });
+
+        const updated = await hydrateOrder(db, await db.get('SELECT * FROM orders WHERE id = ?', orderId));
+        hub.emitToAdmins('order_updated', updated);
+        hub.emitToCustomer(updated.customerId, 'order_updated', updated);
+        return sendJson(res, 200, { order: updated });
+      }
+
       const deleteOrderMatch = pathname.match(/^\/api\/admin\/orders\/(\d+)$/);
       if (method === 'DELETE' && deleteOrderMatch) {
         const orderId = Number(deleteOrderMatch[1]);
@@ -1214,6 +1387,18 @@ function createApiHandler(db, hub, options = {}) {
         await db.run('UPDATE occasion_inquiries SET status = ? WHERE id = ?', status, id);
         const inquiry = await db.get('SELECT * FROM occasion_inquiries WHERE id = ?', id);
         return sendJson(res, 200, { inquiry });
+      }
+
+      if (method === 'DELETE' && inquiryMatch) {
+        const id = Number(inquiryMatch[1]);
+        const info = await db.run('DELETE FROM occasion_inquiries WHERE id = ?', id);
+        if (info.changes === 0) return sendJson(res, 404, { error: 'Occasion inquiry not found' });
+        return sendJson(res, 200, { ok: true, id });
+      }
+
+      if (method === 'DELETE' && pathname === '/api/admin/inquiries') {
+        const info = await db.run('DELETE FROM occasion_inquiries');
+        return sendJson(res, 200, { ok: true, deleted: Number(info.changes || 0) });
       }
 
       return sendJson(res, 404, { error: 'Admin endpoint not found' });

@@ -891,15 +891,26 @@ export function renderCustomerStorefront(state, ctx) {
       <button type="button" class="filter-toggle" id="toggle-view">${f.viewMode === 'list' ? '⊞ Grid' : '☰ List'}</button>
     </section>
 
-    <div class="cat-strip">
-      <button type="button" class="cat-chip ${f.category === 'all' ? 'active' : ''}" data-cat="all">All (${state.menuItems.length})</button>
+    <div class="cat-story-strip" role="tablist" aria-label="Menu Categories">
+      <button type="button" class="cat-story-card ${f.category === 'all' ? 'active' : ''}" data-cat="all">
+        <div class="cat-story-avatar">🍽️</div>
+        <span class="cat-story-name">All (${state.menuItems.length})</span>
+      </button>
       ${state.categories
-        .map(
-          (c) => `
-        <button type="button" class="cat-chip ${f.category === c.slug ? 'active' : ''}" data-cat="${escapeHtml(c.slug)}">
-          ${escapeHtml(c.icon)} ${escapeHtml(c.name)}
-        </button>`
-        )
+        .map((c) => {
+          const firstItem = state.menuItems.find((m) => m.categorySlug === c.slug && m.imageUrl);
+          return `
+        <button type="button" class="cat-story-card ${f.category === c.slug ? 'active' : ''}" data-cat="${escapeHtml(c.slug)}">
+          <div class="cat-story-avatar">
+            ${
+              firstItem
+                ? `<img src="${escapeHtml(firstItem.imageUrl)}" alt="${escapeHtml(c.name)}" loading="lazy" />`
+                : escapeHtml(c.icon)
+            }
+          </div>
+          <span class="cat-story-name">${escapeHtml(c.name)}</span>
+        </button>`;
+        })
         .join('')}
     </div>
 
@@ -915,7 +926,7 @@ export function renderCustomerStorefront(state, ctx) {
         <section class="cat-section">
           <div class="cat-heading">
             <span>${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span>
-            <span style="font-size:12.5px;font-weight:600;color:var(--muted);">${items.length} items</span>
+            <span style="font-size:12.5px;font-weight:700;color:var(--muted);background:#fff;padding:3px 10px;border-radius:999px;border:1px solid var(--border);">${items.length} dishes</span>
           </div>
           <div class="menu-grid ${f.viewMode === 'list' ? 'list-view' : ''}">
             ${items
@@ -924,16 +935,21 @@ export function renderCustomerStorefront(state, ctx) {
                   item.variants && item.variants.length
                     ? item.variants.map((v) => formatINR(v.price)).join(' / ')
                     : formatINR(item.price);
+                const inCartQty = state.cart
+                  .filter((c) => c.menuItemId === item.id)
+                  .reduce((sum, c) => sum + c.quantity, 0);
                 return `
               <article class="menu-card ${!item.isAvailable ? 'sold-out' : ''}">
                 <div class="item-img-wrap">
                   <img class="item-img" src="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.name)}" loading="lazy" />
+                  ${item.isPopular ? '<span class="item-overlay-badge">★ BESTSELLER</span>' : ''}
+                  <span class="item-eta-chip">⏱ ${item.prepMinutes || 12}m</span>
                 </div>
                 <div class="card-main">
                   <div class="card-top">
                     <div class="diet-row">
                       <span class="${item.isVeg ? 'veg-dot' : 'nonveg-dot'}" title="${item.isVeg ? 'Veg' : 'Non-Veg'}"></span>
-                      ${item.isPopular ? '<span class="badge badge-popular">★ Bestseller</span>' : ''}
+                      <span style="font-size:11.5px;font-weight:700;color:var(--muted);">${escapeHtml(item.categoryName)}</span>
                       ${!item.isAvailable ? '<span class="badge badge-soldout">Sold Out</span>' : ''}
                     </div>
                     <button type="button" class="fav-btn" data-fav-id="${item.id}" title="Save to favorites">${item.isFavorite ? '❤️' : '🤍'}</button>
@@ -947,7 +963,7 @@ export function renderCustomerStorefront(state, ctx) {
                     ${item.variants ? `<span class="item-subprice">${item.variants.map((v) => escapeHtml(v.name)).join(' / ')}</span>` : ''}
                   </div>
                   <button type="button" class="btn btn-primary" data-add-item="${item.id}" ${!item.isAvailable || s.acceptingOrders !== 'true' ? 'disabled' : ''}>
-                    ${item.variants || item.addons ? 'Customize +' : 'Add +'}
+                    ${inCartQty > 0 ? `In Cart (${inCartQty}) +` : item.variants || item.addons ? 'Customize +' : 'ADD +'}
                   </button>
                 </div>
               </article>`;
@@ -958,9 +974,25 @@ export function renderCustomerStorefront(state, ctx) {
             )
             .join('')
     }
+    ${
+      state.cart.length > 0
+        ? `<div class="floating-cart-bar" id="floating-cart-bar">
+            <div>
+              <strong style="font-size:15px;">${state.cart.reduce((sum, i) => sum + i.quantity, 0)} item(s) added</strong>
+              <span style="margin-left:10px;opacity:0.92;font-weight:700;">${formatINR(
+                state.cart.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0)
+              )}</span>
+            </div>
+            <span style="background:#faf3e4;color:#7a100a;padding:6px 14px;border-radius:999px;font-weight:800;font-size:13px;">View Cart & Checkout →</span>
+          </div>`
+        : ''
+    }
   `;
 
   // Wire events
+  const floatCartBar = document.getElementById('floating-cart-bar');
+  if (floatCartBar) floatCartBar.onclick = () => openCartDrawer(state, ctx);
+
   const applyUpdBtn = document.getElementById('apply-app-update-btn');
   if (applyUpdBtn) applyUpdBtn.onclick = () => ctx.applyAppUpdate();
 

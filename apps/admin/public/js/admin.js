@@ -184,6 +184,238 @@ function openDeleteConfirmModal(title, message, onConfirm, ctx) {
   };
 }
 
+function openAlterOrderModal(order, state, ctx, onSaved) {
+  const draftItems = order.items.map((it) => ({
+    menuItemId: it.menuItemId,
+    itemName: it.itemName,
+    variantName: it.variantName || '',
+    addons: (it.addons || []).map((a) => a.name),
+    spiceLevel: it.spiceLevel || '',
+    sweetnessLevel: it.sweetnessLevel || '',
+    specialInstructions: it.specialInstructions || '',
+    unitPrice: Number(it.unitPrice),
+    quantity: Number(it.quantity)
+  }));
+
+  let draftStatus = order.status;
+  let draftMode = order.fulfillmentType;
+  let draftName = order.customerName;
+  let draftPhone = order.customerPhone;
+  let draftTable = order.tableNumber || '';
+  let draftVehicle = order.vehicleInfo || '';
+  let draftAddress = order.deliveryAddress || '';
+  let draftNotes = order.notes || '';
+  let draftEta = order.estimatedMinutes || 15;
+
+  const renderModal = () => {
+    const estSubtotal = draftItems.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
+    ctx.setModal(`
+      <div class="modal" style="max-width:600px;">
+        <div class="modal-header">
+          <h3>✏️ Alter Order ${escapeHtml(order.orderNumber)}</h3>
+          <button class="icon-close" data-close-modal>✕</button>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Order Status</label>
+            <select id="alter-status">
+              ${['pending', 'confirmed', 'preparing', 'ready', 'out-for-delivery', 'completed', 'cancelled']
+                .map((st) => `<option value="${st}" ${draftStatus === st ? 'selected' : ''}>${st.toUpperCase()}</option>`)
+                .join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Fulfillment Type</label>
+            <select id="alter-mode">
+              ${[
+                ['takeaway', 'Takeaway'],
+                ['dine-in', 'Dine-In'],
+                ['drive-through', 'Drive-Thru'],
+                ['delivery', 'Delivery']
+              ]
+                .map(([k, lbl]) => `<option value="${k}" ${draftMode === k ? 'selected' : ''}>${lbl}</option>`)
+                .join('')}
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Customer Name</label>
+            <input type="text" id="alter-name" value="${escapeHtml(draftName)}" />
+          </div>
+          <div class="field">
+            <label>Customer Phone</label>
+            <input type="text" id="alter-phone" value="${escapeHtml(draftPhone)}" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label>Table / Vehicle Info</label>
+            <input type="text" id="alter-table" value="${escapeHtml(draftMode === 'drive-through' ? draftVehicle : draftTable)}" placeholder="Table # or Vehicle" />
+          </div>
+          <div class="field">
+            <label>Est. Prep Time (mins)</label>
+            <input type="number" id="alter-eta" min="1" max="180" value="${draftEta}" />
+          </div>
+        </div>
+        ${
+          draftMode === 'delivery'
+            ? `<div class="field"><label>Delivery Address</label><input type="text" id="alter-addr" value="${escapeHtml(draftAddress)}" /></div>`
+            : ''
+        }
+        <div class="field">
+          <label>Order Items (${draftItems.length} lines · Est. Subtotal ${formatINR(estSubtotal)})</label>
+          <div style="border:1px solid var(--border);border-radius:10px;padding:8px;max-height:200px;overflow:auto;">
+            ${draftItems
+              .map(
+                (it, idx) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border);">
+                <div style="font-size:13px;">
+                  <strong>${escapeHtml(it.itemName)}</strong> ${it.variantName ? `(${escapeHtml(it.variantName)})` : ''}
+                  <div style="font-size:11.5px;color:var(--muted);">${formatINR(it.unitPrice)} each</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="btn btn-secondary" style="padding:2px 9px;" data-alt-dec="${idx}">−</button>
+                  <strong style="min-width:18px;text-align:center;">${it.quantity}</strong>
+                  <button type="button" class="btn btn-secondary" style="padding:2px 9px;" data-alt-inc="${idx}">+</button>
+                  ${
+                    draftItems.length > 1
+                      ? `<button type="button" class="btn btn-danger-outline" style="padding:2px 8px;font-size:12px;" data-alt-rem="${idx}">✕</button>`
+                      : ''
+                  }
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="field">
+          <label>+ Add Item to Order</label>
+          <div style="display:flex;gap:8px;">
+            <select id="alter-add-select" style="flex:1;">
+              ${state.menuItems
+                .filter((m) => m.isAvailable)
+                .map((m) => `<option value="${m.id}">${escapeHtml(m.name)} (${formatINR(m.variants?.[0]?.price || m.price)})</option>`)
+                .join('')}
+            </select>
+            <button type="button" class="btn btn-secondary" id="alter-add-btn">Add +</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Kitchen / Customer Notes</label>
+          <input type="text" id="alter-notes" value="${escapeHtml(draftNotes)}" placeholder="Optional note..." />
+        </div>
+        <div style="display:flex;gap:10px;margin-top:10px;">
+          <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+          <button type="button" class="btn btn-primary" id="alter-save-btn" style="flex:1;">✔ Save Altered Order</button>
+        </div>
+      </div>
+    `);
+
+    const syncInputs = () => {
+      draftStatus = document.getElementById('alter-status').value;
+      draftMode = document.getElementById('alter-mode').value;
+      draftName = document.getElementById('alter-name').value;
+      draftPhone = document.getElementById('alter-phone').value;
+      const tblVal = document.getElementById('alter-table').value;
+      if (draftMode === 'drive-through') draftVehicle = tblVal;
+      else draftTable = tblVal;
+      const addrEl = document.getElementById('alter-addr');
+      if (addrEl) draftAddress = addrEl.value;
+      draftEta = Number(document.getElementById('alter-eta').value || 15);
+      draftNotes = document.getElementById('alter-notes').value;
+    };
+
+    document.getElementById('alter-mode').onchange = () => {
+      syncInputs();
+      renderModal();
+    };
+    document.querySelectorAll('[data-alt-dec]').forEach((b) => {
+      b.onclick = () => {
+        syncInputs();
+        const idx = Number(b.dataset.altDec);
+        if (draftItems[idx].quantity > 1) draftItems[idx].quantity -= 1;
+        else if (draftItems.length > 1) draftItems.splice(idx, 1);
+        renderModal();
+      };
+    });
+    document.querySelectorAll('[data-alt-inc]').forEach((b) => {
+      b.onclick = () => {
+        syncInputs();
+        draftItems[Number(b.dataset.altInc)].quantity += 1;
+        renderModal();
+      };
+    });
+    document.querySelectorAll('[data-alt-rem]').forEach((b) => {
+      b.onclick = () => {
+        syncInputs();
+        if (draftItems.length > 1) draftItems.splice(Number(b.dataset.altRem), 1);
+        renderModal();
+      };
+    });
+    document.getElementById('alter-add-btn').onclick = () => {
+      syncInputs();
+      const id = Number(document.getElementById('alter-add-select').value);
+      const item = state.menuItems.find((m) => m.id === id);
+      if (!item) return;
+      const variantName = item.variants?.[0]?.name || '';
+      const unitPrice = Number(item.variants?.[0]?.price || item.price);
+      const existingLine = draftItems.find((d) => d.menuItemId === item.id && d.variantName === variantName);
+      if (existingLine) existingLine.quantity += 1;
+      else {
+        draftItems.push({
+          menuItemId: item.id,
+          itemName: item.name,
+          variantName,
+          addons: [],
+          spiceLevel: '',
+          sweetnessLevel: '',
+          specialInstructions: '',
+          unitPrice,
+          quantity: 1
+        });
+      }
+      renderModal();
+    };
+
+    document.getElementById('alter-save-btn').onclick = async () => {
+      syncInputs();
+      try {
+        await apiRequest(`/api/admin/orders/${order.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            status: draftStatus,
+            fulfillmentType: draftMode,
+            customerName: draftName,
+            customerPhone: draftPhone,
+            tableNumber: draftMode === 'dine-in' ? draftTable : '',
+            vehicleInfo: draftMode === 'drive-through' ? draftVehicle : '',
+            deliveryAddress: draftMode === 'delivery' ? draftAddress : '',
+            notes: draftNotes,
+            estimatedMinutes: draftEta,
+            items: draftItems.map((it) => ({
+              menuItemId: it.menuItemId,
+              quantity: it.quantity,
+              variantName: it.variantName,
+              addons: it.addons,
+              spiceLevel: it.spiceLevel,
+              sweetnessLevel: it.sweetnessLevel,
+              specialInstructions: it.specialInstructions
+            }))
+          })
+        });
+        ctx.setModal(null);
+        ctx.toast(`Updated order ${order.orderNumber}!`);
+        await onSaved();
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    };
+  };
+
+  renderModal();
+}
+
 export async function renderAdminPortal(state, ctx) {
   const root = document.getElementById('app');
 
@@ -358,6 +590,7 @@ export async function renderAdminPortal(state, ctx) {
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 ${next ? `<button class="btn ${next.cls}" data-advance-order="${o.id}" data-next-status="${next.status}" style="flex:1;">${next.label}</button>` : ''}
+                <button class="btn btn-secondary" data-alter-order="${o.id}" title="Alter order items or details">✏️ Alter</button>
                 <button class="btn btn-secondary" data-kot-order="${o.id}">🧾 KOT</button>
                 ${!['completed', 'cancelled'].includes(o.status) ? `<button class="btn btn-secondary" style="color:var(--red);" data-admin-cancel="${o.id}">Cancel</button>` : ''}
                 <button class="btn btn-danger-outline" data-delete-order="${o.id}" data-order-num="${escapeHtml(o.orderNumber)}" title="Delete order">🗑️</button>
@@ -372,58 +605,114 @@ export async function renderAdminPortal(state, ctx) {
 
   const renderMenuTab = () => {
     const q = (ad.menuSearch || '').toLowerCase();
-    const items = state.menuItems.filter((m) =>
-      !q || `${m.name} ${m.categoryName}`.toLowerCase().includes(q)
-    );
+    const activeCat = ad.menuCategory || 'all';
+    const stockFilter = ad.menuStockFilter || 'all';
+
+    const items = state.menuItems.filter((m) => {
+      if (activeCat !== 'all' && m.categorySlug !== activeCat) return false;
+      if (stockFilter === 'in' && !m.isAvailable) return false;
+      if (stockFilter === 'out' && m.isAvailable) return false;
+      if (q && !`${m.name} ${m.categoryName} ${m.description || ''}`.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+
+    const grouped = state.categories
+      .map((cat) => ({
+        cat,
+        items: items.filter((m) => m.categorySlug === cat.slug || m.categoryId === cat.id)
+      }))
+      .filter((g) => g.items.length > 0);
+
     return `
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-          <input type="search" id="admin-menu-search" value="${escapeHtml(ad.menuSearch || '')}" placeholder="Filter menu items..." style="padding:8px 12px;border-radius:10px;border:1px solid var(--border);min-width:240px;" />
-          <button class="btn btn-primary" id="admin-add-item">+ Add New Menu Item</button>
+          <input type="search" id="admin-menu-search" value="${escapeHtml(ad.menuSearch || '')}" placeholder="Search items, categories, descriptions..." style="padding:9px 14px;border-radius:999px;border:1.5px solid var(--border);min-width:260px;flex:1;max-width:420px;" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            ${[
+              ['all', `All (${state.menuItems.length})`],
+              ['in', `In Stock (${state.menuItems.filter((m) => m.isAvailable).length})`],
+              ['out', `Sold Out (${state.menuItems.filter((m) => !m.isAvailable).length})`]
+            ]
+              .map(
+                ([k, lbl]) => `
+              <button type="button" class="choice-pill ${stockFilter === k ? 'active' : ''}" data-admin-stock="${k}">${lbl}</button>`
+              )
+              .join('')}
+            <button type="button" class="btn btn-primary" id="admin-add-item">+ Add Item in Stock</button>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Image</th>
-                <th>Item</th>
-                <th>Category</th>
-                <th>Price</th>
-                <th>Veg</th>
-                <th>Bestseller</th>
-                <th>Stock</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${items
-                .map(
-                  (m) => `
-                <tr>
-                  <td><img class="admin-thumb" src="${escapeHtml(m.imageUrl)}" alt="${escapeHtml(m.name)}" loading="lazy" /></td>
-                  <td><strong>${escapeHtml(m.name)}</strong></td>
-                  <td>${escapeHtml(m.categoryName)}</td>
-                  <td>${m.variants ? m.variants.map((v) => formatINR(v.price)).join(' / ') : formatINR(m.price)}</td>
-                  <td>${m.isVeg ? '🌿 Veg' : '🍗 Non-Veg'}</td>
-                  <td>
-                    <button class="btn btn-secondary" style="padding:4px 9px;font-size:12px;" data-toggle-pop="${m.id}">
-                      ${m.isPopular ? '★ Yes' : 'No'}
-                    </button>
-                  </td>
-                  <td>
-                    <button class="btn ${m.isAvailable ? 'btn-success' : 'btn-secondary'}" style="padding:4px 10px;font-size:12px;" data-toggle-stock="${m.id}">
-                      ${m.isAvailable ? 'In Stock' : 'Sold Out'}
-                    </button>
-                  </td>
-                  <td>
-                    <button class="btn btn-secondary" style="padding:4px 9px;font-size:12px;" data-edit-item="${m.id}">Edit</button>
-                  </td>
-                </tr>`
-                )
-                .join('')}
-            </tbody>
-          </table>
+
+        <div class="cat-tabs" style="margin-bottom:14px;">
+          <button type="button" class="cat-tab ${activeCat === 'all' ? 'active' : ''}" data-admin-cat="all">
+            🍽️ All Categories (${state.menuItems.length})
+          </button>
+          ${state.categories
+            .map((c) => {
+              const cnt = state.menuItems.filter((m) => m.categorySlug === c.slug).length;
+              return `<button type="button" class="cat-tab ${activeCat === c.slug ? 'active' : ''}" data-admin-cat="${escapeHtml(c.slug)}">${escapeHtml(c.icon)} ${escapeHtml(c.name)} (${cnt})</button>`;
+            })
+            .join('')}
         </div>
+
+        ${
+          grouped.length === 0
+            ? `<div style="text-align:center;padding:34px;color:var(--muted);">No menu items matched your search/filter.</div>`
+            : grouped
+                .map(({ cat, items: catItems }) => {
+                  const inStockCount = catItems.filter((x) => x.isAvailable).length;
+                  return `
+              <section style="margin-bottom:22px;border:1px solid var(--border);border-radius:14px;overflow:hidden;">
+                <div style="background:linear-gradient(90deg,var(--yellow-soft),#fff);padding:10px 14px;border-bottom:1px solid var(--border);border-left:4px solid var(--red);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                  <strong style="font-size:15px;color:var(--espresso);">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</strong>
+                  <span style="font-size:12px;font-weight:700;color:var(--muted);">${catItems.length} item(s) · ${inStockCount} in stock</span>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Image</th>
+                        <th>Item</th>
+                        <th>Price</th>
+                        <th>Veg</th>
+                        <th>Bestseller</th>
+                        <th>Stock</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${catItems
+                        .map(
+                          (m) => `
+                        <tr>
+                          <td><img class="admin-thumb" src="${escapeHtml(m.imageUrl)}" alt="${escapeHtml(m.name)}" loading="lazy" /></td>
+                          <td><strong>${escapeHtml(m.name)}</strong>${m.description ? `<div style="font-size:11.5px;color:var(--muted);">${escapeHtml(m.description)}</div>` : ''}</td>
+                          <td>${m.variants ? m.variants.map((v) => formatINR(v.price)).join(' / ') : formatINR(m.price)}</td>
+                          <td>${m.isVeg ? '🌿 Veg' : '🍗 Non-Veg'}</td>
+                          <td>
+                            <button class="btn btn-secondary" style="padding:4px 9px;font-size:12px;" data-toggle-pop="${m.id}">
+                              ${m.isPopular ? '★ Yes' : 'No'}
+                            </button>
+                          </td>
+                          <td>
+                            <button class="btn ${m.isAvailable ? 'btn-success' : 'btn-secondary'}" style="padding:4px 10px;font-size:12px;" data-toggle-stock="${m.id}">
+                              ${m.isAvailable ? 'In Stock' : 'Sold Out'}
+                            </button>
+                          </td>
+                          <td>
+                            <button class="btn btn-secondary" style="padding:4px 9px;font-size:12px;" data-edit-item="${m.id}">Edit</button>
+                          </td>
+                        </tr>`
+                        )
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </section>`;
+                })
+                .join('')
+        }
       </div>
     `;
   };
@@ -486,6 +775,13 @@ export async function renderAdminPortal(state, ctx) {
             </div>
             <button type="submit" class="btn btn-primary" style="width:100%;">Save Store Settings & Publish Update Info</button>
           </form>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <strong>🎛️ Kitchen Buzzer Sound</strong>
+              <div style="font-size:12px;color:var(--muted);">Choose ringtone preset, volume & repeat speed</div>
+            </div>
+            <button type="button" class="btn btn-secondary" id="open-buzzer-settings-inline">Configure Buzzer Sound</button>
+          </div>
         </section>
 
         <section class="panel">
@@ -530,13 +826,20 @@ export async function renderAdminPortal(state, ctx) {
 
   const renderInquiriesTab = () => `
     <div class="panel">
-      <h3 style="margin-top:0;">Occasion & Party Catering Inquiries</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <h3 style="margin:0;">Occasion & Party Catering Inquiries</h3>
+        ${
+          ad.inquiries.length > 0
+            ? `<button type="button" class="btn btn-danger-outline" id="clear-all-inquiries">🗑️ Clear All Occasions (${ad.inquiries.length})</button>`
+            : ''
+        }
+      </div>
       ${
         ad.inquiries.length === 0
           ? '<p style="color:var(--muted);">No occasion inquiries yet.</p>'
           : `<div class="table-wrap">
           <table>
-            <thead><tr><th>Contact</th><th>Occasion</th><th>Date</th><th>Guests</th><th>Notes</th><th>Status</th></tr></thead>
+            <thead><tr><th>Contact</th><th>Occasion</th><th>Date</th><th>Guests</th><th>Notes</th><th>Status</th><th>Delete</th></tr></thead>
             <tbody>
               ${ad.inquiries
                 .map(
@@ -553,6 +856,9 @@ export async function renderAdminPortal(state, ctx) {
                         .map((st) => `<option value="${st}" ${iq.status === st ? 'selected' : ''}>${st}</option>`)
                         .join('')}
                     </select>
+                  </td>
+                  <td>
+                    <button type="button" class="btn btn-danger-outline" style="padding:4px 9px;font-size:12px;" data-delete-inquiry="${iq.id}" data-inquiry-name="${escapeHtml(iq.contact_name)}" title="Delete occasion inquiry">🗑️</button>
                   </td>
                 </tr>`
                 )
@@ -772,6 +1078,34 @@ export async function renderAdminPortal(state, ctx) {
     };
   });
 
+  document.querySelectorAll('[data-alter-order]').forEach((b) => {
+    b.onclick = () => {
+      const ord = state.adminData.orders.find((x) => x.id === Number(b.dataset.alterOrder));
+      if (ord) {
+        openAlterOrderModal(ord, state, ctx, () => renderAdminPortal(state, ctx));
+      }
+    };
+  });
+
+  document.querySelectorAll('[data-admin-cat]').forEach((b) => {
+    b.onclick = () => {
+      state.adminData.menuCategory = b.dataset.adminCat;
+      renderAdminPortal(state, ctx);
+    };
+  });
+
+  document.querySelectorAll('[data-admin-stock]').forEach((b) => {
+    b.onclick = () => {
+      state.adminData.menuStockFilter = b.dataset.adminStock;
+      renderAdminPortal(state, ctx);
+    };
+  });
+
+  const inlineBuzzerBtn = document.getElementById('open-buzzer-settings-inline');
+  if (inlineBuzzerBtn && ctx.openBuzzerSettingsModal) {
+    inlineBuzzerBtn.onclick = () => ctx.openBuzzerSettingsModal();
+  }
+
   const menuSearch = document.getElementById('admin-menu-search');
   if (menuSearch) {
     menuSearch.oninput = (e) => {
@@ -912,4 +1246,36 @@ export async function renderAdminPortal(state, ctx) {
       ctx.toast('Inquiry status updated');
     };
   });
+
+  document.querySelectorAll('[data-delete-inquiry]').forEach((b) => {
+    b.onclick = () => {
+      const id = Number(b.dataset.deleteInquiry);
+      const who = b.dataset.inquiryName || `#${id}`;
+      openDeleteConfirmModal(
+        'Delete Occasion Inquiry?',
+        `Permanently delete catering inquiry from ${who}?`,
+        async () => {
+          await apiRequest(`/api/admin/inquiries/${id}`, { method: 'DELETE' });
+          ctx.toast(`Deleted occasion inquiry from ${who}.`);
+          renderAdminPortal(state, ctx);
+        },
+        ctx
+      );
+    };
+  });
+
+  const clearInqBtn = document.getElementById('clear-all-inquiries');
+  if (clearInqBtn) {
+    clearInqBtn.onclick = () =>
+      openDeleteConfirmModal(
+        'Clear All Occasion Inquiries?',
+        'Permanently delete every catering & party inquiry?',
+        async () => {
+          const res = await apiRequest('/api/admin/inquiries', { method: 'DELETE' });
+          ctx.toast(`Cleared ${res.deleted} occasion inquiry(s).`);
+          renderAdminPortal(state, ctx);
+        },
+        ctx
+      );
+  }
 }

@@ -128,23 +128,87 @@ export function unlockAudio() {
   }
 }
 
-export function playKitchenBuzzer() {
+export const BUZZER_PRESETS = {
+  swiggy_bell: {
+    label: '🔔 Swiggy Ring Bell (Default)',
+    type: 'triangle',
+    notes: [880, 1174.66, 880, 1174.66, 1396.91],
+    step: 0.13,
+    dur: 0.14
+  },
+  urgent_siren: {
+    label: '🚨 Loud Kitchen Urgent',
+    type: 'sawtooth',
+    notes: [987.77, 1318.51, 987.77, 1318.51, 1567.98],
+    step: 0.11,
+    dur: 0.12
+  },
+  counter_ding: {
+    label: '🛎️ Classic Counter Ding-Dong',
+    type: 'sine',
+    notes: [1046.5, 783.99, 1046.5],
+    step: 0.22,
+    dur: 0.26
+  },
+  soft_chime: {
+    label: '✨ Gentle Cafe Chime',
+    type: 'sine',
+    notes: [659.25, 880, 1174.66],
+    step: 0.16,
+    dur: 0.22
+  },
+  rapid_pulse: {
+    label: '⚡ Busy-Hour Rapid Beep',
+    type: 'square',
+    notes: [1200, 1200, 1200, 1480],
+    step: 0.09,
+    dur: 0.08
+  }
+};
+
+const BUZZER_KEY = 'freshly_buzzer_config_v1';
+
+export function getBuzzerConfig() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BUZZER_KEY) || '{}');
+    return {
+      preset: BUZZER_PRESETS[raw.preset] ? raw.preset : 'swiggy_bell',
+      volume: ['0.12', '0.26', '0.45'].includes(String(raw.volume)) ? String(raw.volume) : '0.26',
+      intervalSec: [4, 8, 15].includes(Number(raw.intervalSec)) ? Number(raw.intervalSec) : 8
+    };
+  } catch {
+    return { preset: 'swiggy_bell', volume: '0.26', intervalSec: 8 };
+  }
+}
+
+export function saveBuzzerConfig(next) {
+  const merged = {
+    ...getBuzzerConfig(),
+    ...next
+  };
+  localStorage.setItem(BUZZER_KEY, JSON.stringify(merged));
+  return merged;
+}
+
+export function playKitchenBuzzer(overridePreset = null, overrideVolume = null) {
   const ctx = unlockAudio();
   if (!ctx) return;
+  const cfg = getBuzzerConfig();
+  const preset = BUZZER_PRESETS[overridePreset || cfg.preset] || BUZZER_PRESETS.swiggy_bell;
+  const peakGain = Math.min(0.5, Math.max(0.05, Number(overrideVolume || cfg.volume || 0.26)));
   const now = ctx.currentTime;
-  const notes = [880, 1174.66, 880, 1174.66, 1396.91];
-  notes.forEach((freq, i) => {
+  preset.notes.forEach((freq, i) => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now + i * 0.14);
-    gain.gain.setValueAtTime(0.001, now + i * 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.24, now + i * 0.14 + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.13);
+    osc.type = preset.type;
+    osc.frequency.setValueAtTime(freq, now + i * preset.step);
+    gain.gain.setValueAtTime(0.001, now + i * preset.step);
+    gain.gain.exponentialRampToValueAtTime(peakGain, now + i * preset.step + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + i * preset.step + preset.dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start(now + i * 0.14);
-    osc.stop(now + i * 0.14 + 0.14);
+    osc.start(now + i * preset.step);
+    osc.stop(now + i * preset.step + preset.dur + 0.01);
   });
 }
 

@@ -21,7 +21,8 @@ if (fs.existsSync(adminManifestPath)) {
   fs.writeFileSync(adminManifestPath, JSON.stringify(manifest, null, 2));
 }
 
-// 3. Shared CSS, API client, images, and downloadable APKs -> /
+// 3. Shared CSS, API client, images, and downloadable APKs -> / (and shared api.js into /partner/js/)
 fs.cpSync(path.join(rootDir, 'public'), outDir, { recursive: true });
+fs.copyFileSync(path.join(rootDir, 'public', 'js', 'api.js'), path.join(partnerDir, 'js', 'api.js'));
 
 console.log('Built Vercel static output in', outDir);
